@@ -192,7 +192,7 @@ def _build_ask_fallback(
         paragraphs.append("What your records show:\n" + "\n".join(bullets))
         paragraphs.append(
             "Please do not change your dose on your own. Bring all your Metformin strips to your "
-            "9 February visit, or add this question to your 9 Feb list below."
+            "next visit, or add this question to your visit list below."
         )
         return "\n\n".join(paragraphs)
 
@@ -225,7 +225,7 @@ def _build_ask_fallback(
         paragraphs.append(f"General clinic leaflet: {LEAFLET_DISCLAIMER}")
     if suggested_question:
         paragraphs.append(
-            "You can add this question straight to your 9 February list for Dr. A. Sample."
+            "You can add this question straight to your visit list for Dr. A. Sample."
         )
     return "\n\n".join(paragraphs)
 
@@ -397,12 +397,12 @@ async def ask_carebook(
             answer = (
                 "I couldn't find information about that in your 10 medical documents or your "
                 "My History. Only Dr. A. Sample can advise on medicines, supplements, or home "
-                "remedies — please add this to your 9 February questions."
+                "remedies — please add this to your visit questions."
             )
         else:
             answer = (
                 "I couldn't find information about that in your 10 medical documents or your "
-                "My History. Would you like to add it to your 9 February questions for Dr. A. Sample?"
+                "My History. Would you like to add it to your visit questions for Dr. A. Sample?"
             )
         msg_id, created_at = _persist_message(
             conn,
@@ -428,7 +428,7 @@ async def ask_carebook(
         )
 
     default_suggested = evidence.matched_suggested_question or (
-        f"Can you confirm this for me at my 9 Feb visit: {question}" if defer else None
+        f"Can you confirm this for me at my next visit: {question}" if defer else None
     )
 
     system_prompt = (
@@ -715,7 +715,9 @@ async def explain_document(
         summary = " ".join(plain.lines[:2]) if plain.lines else doc_title
         key_points = (plain.takeaways or plain.lines)[:4]
         meaning = (
-            plain.lines[-1] if plain.lines else "Bring this note if you have questions on 9 Feb."
+            plain.lines[-1]
+            if plain.lines
+            else "Bring this note if you have questions at your next visit."
         )
         if is_leaflet and "come first" not in meaning.lower():
             meaning = f"{meaning} {LEAFLET_DISCLAIMER}"
@@ -827,6 +829,22 @@ def _build_daughter_context(
 
     next_dt = date.fromisoformat(prep.followup_date)
     next_visit_label = f"{next_dt.day} {next_dt.strftime('%b %Y')}"
+    next_is_fasting = prep.next_appointment is None or prep.next_appointment.fasting_required
+    days_until_next = prep.days_until_next_visit
+    countdown_label = (
+        f"{days_until_next} days away"
+        if days_until_next > 1
+        else (
+            "1 day away"
+            if days_until_next == 1
+            else ("today" if days_until_next == 0 else f"{abs(days_until_next)} days past")
+        )
+    )
+    fasting_fact = (
+        "with an 8-hour fasting blood test (water allowed)"
+        if next_is_fasting
+        else "no fasting needed"
+    )
 
     if "medicines_and_feb_visit" in topics:
         active = ", ".join(f"{m.medicine_name} {m.dose}" for m in meds.active_confirmed)
@@ -834,14 +852,14 @@ def _build_daughter_context(
             f"Medicines: {active}. Metformin dose has a record mismatch "
             "(500 mg in Jul hospital note vs 1000 mg in May clinic note) — to confirm with Dr. A. Sample. "
             "Penicillin allergy (skin rash) stays flagged in 6 records. "
-            f"Next visit: {next_visit_label} ({prep.days_until_next_visit} days away) with an 8-hour fasting blood test "
-            "(water allowed), bring all strips, ask about pneumonia vaccine and yearly urine kidney check."
+            f"Next visit: {next_visit_label} ({countdown_label}), {fasting_fact}, "
+            "bring all strips, ask about pneumonia vaccine and yearly urine kidney check."
         )
         fallback_lines.append(
             f"\n• Medicines & next visit: Regular strips include {active}. I am double-checking "
             "my Metformin dose (500 mg vs 1000 mg) with Dr. A. Sample so all my records match, "
-            f"and my next visit is {next_visit_label} ({prep.days_until_next_visit} days away) with an 8-hour "
-            "fasting blood test (water allowed). I will also ask about the pneumonia vaccine."
+            f"and my next visit is {next_visit_label} ({countdown_label}), {fasting_fact}. "
+            "I will also ask about the pneumonia vaccine."
         )
         _add_doc(5, "Metformin increased to 1000 mg twice daily; Losartan 50 mg started.")
         _add_doc(10, "Next visit 2027-02-09 with fasting blood test (8 hours, water allowed).")

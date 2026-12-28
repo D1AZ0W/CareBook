@@ -582,7 +582,12 @@ def retrieve_evidence(
     next_appt, effective_date, days = get_next_appointment(
         conn, settings.reference_date, settings.followup_date
     )
-    conflicts = evaluate_conflicts(conn, settings.reference_date, effective_date)
+    conflicts = evaluate_conflicts(
+        conn,
+        settings.reference_date,
+        effective_date,
+        fasting_required=next_appt.fasting_required if next_appt is not None else True,
+    )
     if matched_concepts & {"sugar", "bp", "cholesterol", "weight", "kidney", "progress"}:
         trends = compute_trends(conn, settings.reference_date)
         wanted_metrics: set[str] = set()
@@ -634,12 +639,12 @@ def retrieve_evidence(
 
     if "vaccines" in matched_concepts or "followup" in matched_concepts:
         evidence.verified_facts_lines.append(
-            "- Vaccines: Flu shot done 2026-09-15; pneumonia vaccine deferred to 9 Feb discussion."
+            "- Vaccines: Flu shot done 2026-09-15; pneumonia vaccine deferred to next visit discussion."
         )
 
     if "kidney" in matched_concepts:
         evidence.verified_facts_lines.append(
-            "- Last Urine ACR kidney test: 18 mg/g on 2026-02-10 (normal; repeat yearly — worth asking on 9 Feb)."
+            "- Last Urine ACR kidney test: 18 mg/g on 2026-02-10 (normal; repeat yearly — worth asking at your next visit)."
         )
 
     for alert in conflicts.items:

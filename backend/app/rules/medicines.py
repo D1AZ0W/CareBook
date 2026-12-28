@@ -86,7 +86,7 @@ def reconcile_medicines(
                 "Started on 12 May 2026 to replace Amlodipine after ankle swelling. "
                 "Clinic notes in May, July, and November all match 50 mg once daily."
             ),
-            action_label="Keep taking as prescribed & bring to 9 Feb visit",
+            action_label="Keep taking as prescribed & bring to your next visit",
             citations=[
                 _doc_citation(
                     conn,
@@ -119,7 +119,7 @@ def reconcile_medicines(
                 "Increased from 10 mg to 20 mg at night on 10 November 2026 to lower LDL cholesterol. "
                 "Tell the clinic about any unexplained muscle pain or weakness."
             ),
-            action_label="Use the 20 mg strip; bring to 9 Feb visit",
+            action_label="Use the 20 mg strip; bring to your next visit",
             citations=[
                 _doc_citation(
                     conn,
@@ -148,7 +148,7 @@ def reconcile_medicines(
             timing_note="With meals — dose conflict in records",
             group="needs_doctor_confirmation",
             status_code="ACTIVE_NEEDS_CONFIRMATION",
-            status_label="Confirm dose on 9 Feb",
+            status_label="Confirm dose at visit",
             plain_note=(
                 "Your records disagree: Dr. A. Sample's 12 May note increased Metformin to "
                 "1000 mg twice daily, and 10 November continued the 12 May doses without printing "
@@ -281,12 +281,12 @@ def reconcile_medicines(
             timing_note="Old or conflicting strength",
             group="stopped_or_old_strips",
             status_code="HOLD_TO_CONFIRM",
-            status_label="Hold to confirm on 9 Feb",
+            status_label="Hold to confirm at visit",
             plain_note=(
                 "Do not guess or mix 500 mg and 1000 mg strips. Keep any Metformin 500 mg strip "
-                "separate and bring it to Dr. A. Sample on 9 February to confirm your exact dose."
+                "separate and bring it to Dr. A. Sample at your next visit to confirm your exact dose."
             ),
-            action_label="Bring to 9 Feb appointment before discarding",
+            action_label="Bring to your next visit before discarding",
             citations=[
                 _doc_citation(
                     conn,

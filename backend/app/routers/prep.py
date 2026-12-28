@@ -251,7 +251,6 @@ def update_appointment(
         if payload.fasting_required is not None
         else int(existing["fasting_required"])
     )
-    new_status = payload.status if payload.status is not None else str(existing["status"])
     # Preserve the clinic-recorded date whenever a Lane 1 appointment is rescheduled.
     original_doc_date = existing["original_doc_date"]
     if str(existing["source_type"]) == "document" and not original_doc_date:
@@ -262,7 +261,7 @@ def update_appointment(
             """
             UPDATE appointments
             SET title = ?, appointment_date = ?, location = ?, notes = ?,
-                fasting_required = ?, original_doc_date = ?, status = ?, updated_at = ?
+                fasting_required = ?, original_doc_date = ?, updated_at = ?
             WHERE id = ?
             """,
             (
@@ -272,7 +271,6 @@ def update_appointment(
                 new_notes,
                 new_fasting,
                 original_doc_date,
-                new_status,
                 now,
                 appointment_id,
             ),

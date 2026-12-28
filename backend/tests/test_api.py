@@ -186,3 +186,57 @@ def test_appointments_crud_reschedule_and_dynamic_countdown(client) -> None:
     assert len(reset_prep["appointments"]) == 1
     assert reset_prep["followup_date"] == "2027-02-09"
     assert reset_prep["days_until_next_visit"] == 43
+
+
+def test_appointment_backfill_invalid_date_and_non_fasting_copy(
+    client, seeded_conn, test_settings
+) -> None:
+    from app.ingest.seed import seed_lane2_demo
+
+    # Existing populated DB backfill restores Doc 10 without wiping patient_history_items
+    before_history = int(
+        seeded_conn.execute("SELECT COUNT(*) FROM patient_history_items").fetchone()[0]
+    )
+    assert before_history > 0
+    with seeded_conn:
+        seeded_conn.execute("DELETE FROM appointments")
+    assert int(seeded_conn.execute("SELECT COUNT(*) FROM appointments").fetchone()[0]) == 0
+    assert seed_lane2_demo(seeded_conn, test_settings, force_reset=False) is False
+    after_history = int(
+        seeded_conn.execute("SELECT COUNT(*) FROM patient_history_items").fetchone()[0]
+    )
+    assert after_history == before_history
+    backfilled = seeded_conn.execute("SELECT * FROM appointments").fetchall()
+    assert len(backfilled) == 1
+    assert backfilled[0]["source_type"] == "document"
+    assert backfilled[0]["source_doc_id"] == 10
+    assert backfilled[0]["appointment_date"] == "2027-02-09"
+
+    # Invalid ISO calendar date is rejected with HTTP 422
+    bad_date = client.post(
+        "/api/v1/prep/appointments",
+        json={"title": "Bad date visit", "appointment_date": "2027-02-30"},
+    )
+    assert bad_date.status_code == 422
+
+    # Earlier non-fasting visit omits fasting wording in conflicts and Daughter Update
+    created = client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Quick BP check",
+            "appointment_date": "2026-12-28",
+            "fasting_required": False,
+        },
+    )
+    assert created.status_code == 201
+    conflicts = client.get("/api/v1/conflicts").json()
+    prep_rule = next(
+        c for c in conflicts["items"] if c["rule_code"] == "PREP_FEB9_COUNTDOWN_AND_FASTING"
+    )
+    assert "28 December visit is today" == prep_rule["title"]
+    assert "(fasting test)" not in prep_rule["title"]
+    assert "no fasting" in prep_rule["message"].lower()
+
+    daughter = client.get("/api/v1/ai/daughter-update/latest").json()
+    assert "28 Dec 2026 (today), no fasting needed" in daughter["draft_text"]
+    assert "8-hour fasting" not in daughter["draft_text"]

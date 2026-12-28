@@ -384,6 +384,7 @@ function invalidateVisitSchedule(qc: ReturnType<typeof useQueryClient>) {
     qc.invalidateQueries({ queryKey: carebookKeys.story() }),
     qc.invalidateQueries({ queryKey: carebookKeys.conflicts() }),
     qc.invalidateQueries({ queryKey: carebookKeys.health() }),
+    qc.invalidateQueries({ queryKey: carebookKeys.daughterUpdate() }),
   ]);
 }
 

@@ -23,7 +23,7 @@ import {
 } from '@/api/queries';
 import { useToast } from '@/components/layout/ToastContext';
 import { useLiveChecks } from '@/components/safety/LiveChecksContext';
-import { formatShortDayMonth } from '@/lib/format';
+import { formatDaysUntil, formatShortDayMonth } from '@/lib/format';
 
 const NAV_ITEMS = [
   { to: '/' as const, label: 'My Story', icon: HeartPulse },
@@ -53,22 +53,21 @@ export function AppShell({ children }: { children: ReactNode }) {
   const hasUrgent = safetyConflicts.some((c) => c.severity === 'urgent');
   const hasAmber = safetyConflicts.some((c) => c.severity === 'amber');
   const questionsCount = prepQuery.data?.questions.length ?? 0;
-  const nextVisitDate =
-    prepQuery.data?.followup_date ?? storyQuery.data?.followup_date ?? '2027-02-09';
-  const nextVisitShort = formatShortDayMonth(nextVisitDate);
+  const nextVisitDate = prepQuery.data?.followup_date ?? storyQuery.data?.followup_date ?? null;
+  const nextVisitShort = nextVisitDate ? formatShortDayMonth(nextVisitDate) : null;
   const daysUntil =
     prepQuery.data?.days_until_next_visit ??
     storyQuery.data?.days_until_next_visit ??
     storyQuery.data?.days_until_visit ??
-    43;
+    null;
   const countdownSummary =
-    daysUntil === 0
-      ? `Visit today (${nextVisitShort})`
-      : daysUntil === 1
-        ? `1 day to ${nextVisitShort}`
+    nextVisitShort && daysUntil !== null
+      ? daysUntil === 0
+        ? `Visit today (${nextVisitShort})`
         : daysUntil > 0
-          ? `${daysUntil} days to ${nextVisitShort}`
-          : `${Math.abs(daysUntil)} days past ${nextVisitShort}`;
+          ? `${formatDaysUntil(daysUntil)} to ${nextVisitShort}`
+          : `${Math.abs(daysUntil)} days past ${nextVisitShort}`
+      : 'Next visit loading';
 
   useEffect(() => {
     if (!confirmOpen) return;
@@ -211,7 +210,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               className="pressable inline-flex min-h-10 items-center gap-2 rounded-full border border-teal-brand/25 bg-mint-tint px-3.5 py-1.5 text-sm font-semibold text-teal-brand hover:bg-teal-brand/10"
             >
               <CalendarCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Next visit · {nextVisitShort}</span>
+              <span>{nextVisitShort ? `Next visit · ${nextVisitShort}` : 'Next visit'}</span>
               <span className="tabular-nums inline-flex min-w-5 items-center justify-center rounded-full bg-teal-brand px-1.5 py-0.5 text-xs font-bold leading-none text-white">
                 {questionsCount}
               </span>
@@ -247,11 +246,15 @@ export function AppShell({ children }: { children: ReactNode }) {
             </button>
             <Link
               to="/prep"
-              aria-label={`Next visit ${nextVisitShort}, ${questionsCount} questions`}
+              aria-label={
+                nextVisitShort
+                  ? `Next visit ${nextVisitShort}, ${questionsCount} questions`
+                  : `Next visit, ${questionsCount} questions`
+              }
               className="pressable inline-flex min-h-10 items-center gap-1 rounded-full border border-teal-brand/25 bg-mint-tint px-2.5 py-1 text-xs font-semibold text-teal-brand"
             >
               <CalendarCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{nextVisitShort}</span>
+              <span>{nextVisitShort ?? 'Visit'}</span>
               <span className="tabular-nums inline-flex min-w-4.5 items-center justify-center rounded-full bg-teal-brand px-1 py-0.5 text-[11px] font-bold leading-none text-white">
                 {questionsCount}
               </span>

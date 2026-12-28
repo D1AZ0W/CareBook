@@ -50,8 +50,11 @@ def get_next_appointment(
     conn: sqlite3.Connection,
     reference_date: date,
     fallback_date: date,
+    *,
+    appointments: list[AppointmentOut] | None = None,
 ) -> tuple[AppointmentOut | None, date, int]:
-    upcoming = [a for a in list_appointments(conn) if a.status == "upcoming"]
+    all_appts = appointments if appointments is not None else list_appointments(conn)
+    upcoming = [a for a in all_appts if a.status == "upcoming"]
     if not upcoming:
         return None, fallback_date, (fallback_date - reference_date).days
     ref_iso = reference_date.isoformat()
@@ -67,7 +70,7 @@ def build_prep_summary(
 ) -> PrepResponse:
     appointments = list_appointments(conn)
     next_appt, effective_date, days_until = get_next_appointment(
-        conn, reference_date, followup_date
+        conn, reference_date, followup_date, appointments=appointments
     )
     fasting_note = (
         "Do not eat for 8 hours before the blood test. Water is allowed."
@@ -139,7 +142,12 @@ def build_prep_summary(
         for r in question_rows
     ]
 
-    conflicts = evaluate_conflicts(conn, reference_date, effective_date)
+    conflicts = evaluate_conflicts(
+        conn,
+        reference_date,
+        effective_date,
+        fasting_required=next_appt.fasting_required if next_appt is not None else True,
+    )
     suggested_questions = [
         c for c in conflicts.items if c.suggested_question and not c.already_in_questions
     ]

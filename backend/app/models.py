@@ -323,7 +323,6 @@ class AppointmentUpdate(BaseModel):
     location: str | None = None
     notes: str | None = None
     fasting_required: bool | None = None
-    status: AppointmentStatus | None = None
 
     @field_validator("appointment_date")
     @classmethod

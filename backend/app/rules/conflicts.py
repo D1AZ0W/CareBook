@@ -82,6 +82,8 @@ def evaluate_conflicts(
     conn: sqlite3.Connection,
     reference_date: date,
     followup_date: date,
+    *,
+    fasting_required: bool = True,
 ) -> ConflictsResponse:
     existing_rules = {
         str(r["source_rule_code"])
@@ -150,7 +152,7 @@ def evaluate_conflicts(
                 "number. Your 19 July hospital summary wrote 500 mg twice daily based on "
                 "unverified recall. Please confirm with Dr. A. Sample rather than guessing."
             ),
-            patient_action="Bring all Metformin strips to your 9 Feb visit so Dr. A. Sample can confirm.",
+            patient_action="Bring all Metformin strips to your next visit so Dr. A. Sample can confirm.",
             suggested_question=(
                 "Can you confirm my exact Metformin dose? My May clinic note says 1000 mg twice "
                 "daily, but my July hospital summary wrote 500 mg twice daily."
@@ -291,7 +293,7 @@ def evaluate_conflicts(
                         "to 1000 mg twice daily and 10 November referred back to 12 May. "
                         "Please confirm the right strength with Dr. A. Sample — never adjust on your own."
                     ),
-                    patient_action="Keep your Metformin strip handy and confirm the exact dose on 9 February.",
+                    patient_action="Keep your Metformin strip handy and confirm the exact dose at your next visit.",
                     suggested_question=(
                         "I have Metformin 500 mg in my drawer and my July discharge says 500 mg "
                         "twice daily, while May says 1000 mg twice daily. Which dose should I be taking?"
@@ -500,7 +502,7 @@ def evaluate_conflicts(
                     f"You logged '{sym['label']}'. Your August eye screening advises seeking "
                     "help sooner for sudden loss of vision, new floaters, or flashes of light."
                 ),
-                patient_action="Seek prompt eye unit or urgent medical assessment rather than waiting for 9 Feb.",
+                patient_action="Seek prompt eye unit or urgent medical assessment rather than waiting for your next visit.",
                 suggested_question=f"I noticed '{sym['label']}' — should I repeat my eye screening sooner?",
                 citations=[
                     _hist_cite(sym),
@@ -653,19 +655,32 @@ def evaluate_conflicts(
     visit_label = f"{followup_date.day} {followup_date.strftime('%B')}"
     countdown_phrase = (
         f"{days_until} days away"
-        if days_until > 0
-        else ("today" if days_until == 0 else f"{abs(days_until)} days overdue")
+        if days_until > 1
+        else (
+            "1 day away"
+            if days_until == 1
+            else ("today" if days_until == 0 else f"{abs(days_until)} days overdue")
+        )
     )
+    if fasting_required:
+        visit_title = f"{visit_label} visit is {countdown_phrase} (fasting test)"
+        visit_message = (
+            f"Your upcoming visit on {followup_date.isoformat()} includes a fasting blood test: "
+            "do not eat for 8 hours before the test (water is allowed), bring all current medicine "
+            "strips, and return unused old strips to the pharmacy."
+        )
+    else:
+        visit_title = f"{visit_label} visit is {countdown_phrase}"
+        visit_message = (
+            f"No fasting is marked for your {visit_label} visit. Your clinic note's fasting blood "
+            "test (8 hours, water allowed) remains recorded for 2027-02-09."
+        )
     add_item(
         rule_code="PREP_FEB9_COUNTDOWN_AND_FASTING",
         category="preventive",
         severity="info",
-        title=f"{visit_label} visit is {countdown_phrase} (fasting test)",
-        message=(
-            "Dr. A. Sample asked for a fasting blood test on 2027-02-09: do not eat for 8 hours "
-            "before the test (water is allowed), bring all current medicine strips, and return "
-            "unused old strips to the pharmacy."
-        ),
+        title=visit_title,
+        message=visit_message,
         patient_action="Review your Visit Prep checklist and questions a day before your appointment.",
         suggested_question=None,
         citations=[
@@ -682,12 +697,12 @@ def evaluate_conflicts(
         rule_code="PREP_PNEUMONIA_VACCINE_PENDING",
         category="preventive",
         severity="info",
-        title="Pneumonia vaccine left to discuss on 9 Feb",
+        title="Pneumonia vaccine left to discuss at your next visit",
         message=(
             "Your seasonal flu shot is up to date (given 15 Sep 2026), but the pneumonia vaccine "
-            "was mentioned and not given — deferred to your 9 February appointment."
+            "was mentioned and not given — deferred to your next clinic visit."
         ),
-        patient_action="Keep this question on your 9 Feb list.",
+        patient_action="Keep this question on your visit list.",
         suggested_question="Should I get the pneumonia vaccine at this visit?",
         citations=[
             _doc_cite(
@@ -721,10 +736,10 @@ def evaluate_conflicts(
                     "in May and November, and your foot exam (Nov), eye scan (Aug), and flu shot "
                     "(Sep) are up to date."
                 ),
-                patient_action="Ask on 9 Feb whether a yearly Urine ACR should be added to your blood test.",
+                patient_action="Ask at your next visit whether a yearly Urine ACR should be added to your blood test.",
                 suggested_question=(
                     "My last Urine ACR kidney test was on 10 February 2026 — should we repeat it "
-                    "with my 9 February tests?"
+                    "at my next visit?"
                 ),
                 citations=[
                     _doc_cite(conn, 2, str(acr_row["source_quote"])),

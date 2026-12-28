@@ -342,7 +342,6 @@ export interface AppointmentUpdate {
   location?: string;
   notes?: string;
   fasting_required?: boolean;
-  status?: AppointmentStatus;
 }
 
 export interface PrepResponse {

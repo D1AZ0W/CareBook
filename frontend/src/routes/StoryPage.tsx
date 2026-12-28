@@ -17,7 +17,7 @@ import { storyQueryOptions, trendsQueryOptions } from '@/api/queries';
 import { TrendSparkCard } from '@/components/charts/TrendSparkCard';
 import { ProvenanceBadge } from '@/components/provenance/ProvenanceBadge';
 import { ConflictCard, getConflictKey } from '@/components/safety/ConflictCard';
-import { formatClinicalDate, formatShortDayMonth } from '@/lib/format';
+import { formatClinicalDate, formatDaysUntil, formatShortDayMonth } from '@/lib/format';
 
 type StorySectionKey = 'progress' | 'checks' | 'preventive' | 'timeline';
 
@@ -164,7 +164,7 @@ export function StoryPage() {
               Next visit
             </span>
             <span className="tabular-nums mt-0.5 text-3xl font-bold text-ink">
-              {daysUntil} days
+              {formatDaysUntil(daysUntil)}
             </span>
             <span className="mt-0.5 text-sm text-muted">
               {formatClinicalDate(story.followup_date)}

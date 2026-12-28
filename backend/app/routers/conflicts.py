@@ -11,7 +11,12 @@ router = APIRouter(prefix="/api/v1", tags=["conflicts"])
 
 @router.get("/conflicts")
 def get_conflicts(conn: DbDep, settings: SettingsDep) -> ConflictsResponse:
-    _, effective_date, _ = get_next_appointment(
+    next_appt, effective_date, _ = get_next_appointment(
         conn, settings.reference_date, settings.followup_date
     )
-    return evaluate_conflicts(conn, settings.reference_date, effective_date)
+    return evaluate_conflicts(
+        conn,
+        settings.reference_date,
+        effective_date,
+        fasting_required=next_appt.fasting_required if next_appt is not None else True,
+    )
