@@ -4,6 +4,11 @@ const shortDateFormatter = new Intl.DateTimeFormat('en-GB', {
   year: 'numeric',
 });
 
+const shortDayMonthFormatter = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+});
+
 const monthYearFormatter = new Intl.DateTimeFormat('en-GB', {
   month: 'short',
   year: 'numeric',
@@ -22,6 +27,14 @@ export function formatClinicalDate(isoDate?: string | null): string {
   const parsed = new Date(`${datePart}T00:00:00`);
   if (Number.isNaN(parsed.getTime())) return isoDate;
   return shortDateFormatter.format(parsed);
+}
+
+export function formatShortDayMonth(isoDate?: string | null): string {
+  if (!isoDate) return '';
+  const datePart = isoDate.slice(0, 10);
+  const parsed = new Date(`${datePart}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return isoDate;
+  return shortDayMonthFormatter.format(parsed);
 }
 
 export function formatChatTimestamp(iso?: string | null): string {

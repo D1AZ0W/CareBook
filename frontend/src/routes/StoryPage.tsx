@@ -17,7 +17,7 @@ import { storyQueryOptions, trendsQueryOptions } from '@/api/queries';
 import { TrendSparkCard } from '@/components/charts/TrendSparkCard';
 import { ProvenanceBadge } from '@/components/provenance/ProvenanceBadge';
 import { ConflictCard, getConflictKey } from '@/components/safety/ConflictCard';
-import { formatClinicalDate } from '@/lib/format';
+import { formatClinicalDate, formatShortDayMonth } from '@/lib/format';
 
 type StorySectionKey = 'progress' | 'checks' | 'preventive' | 'timeline';
 
@@ -59,6 +59,9 @@ export function StoryPage() {
   }
 
   const story = storyQuery.data;
+  const nextVisitShort = formatShortDayMonth(story.followup_date);
+  const daysUntil = story.days_until_next_visit ?? story.days_until_visit;
+  const fastingSuffix = story.next_appointment?.fasting_required === false ? '' : ' · Fasting';
   const allMetrics = trendsQuery.data?.metrics ?? story.headline_metrics;
   const visibleMetrics = showAllMetrics ? allMetrics : story.headline_metrics;
   const urgentConflicts = story.top_conflicts.filter((c) => c.severity === 'urgent');
@@ -88,7 +91,7 @@ export function StoryPage() {
         urgentConflicts.length > 0
           ? `${urgentConflicts.length} urgent above`
           : story.top_conflicts.length > 0
-            ? 'Before 9 Feb'
+            ? `Before ${nextVisitShort}`
             : 'All clear',
       count: story.top_conflicts.length,
       icon: AlertTriangle,
@@ -102,7 +105,7 @@ export function StoryPage() {
     {
       key: 'preventive',
       label: 'Yearly checks',
-      subtitle: duePreventiveCount > 0 ? `${duePreventiveCount} to ask 9 Feb` : 'All up to date',
+      subtitle: duePreventiveCount > 0 ? `${duePreventiveCount} to ask at visit` : 'All up to date',
       count: story.preventive_items.length,
       icon: ShieldCheck,
       tone: 'teal',
@@ -161,10 +164,11 @@ export function StoryPage() {
               Next visit
             </span>
             <span className="tabular-nums mt-0.5 text-3xl font-bold text-ink">
-              {story.days_until_visit} days
+              {daysUntil} days
             </span>
             <span className="mt-0.5 text-sm text-muted">
-              {formatClinicalDate(story.followup_date)} · Fasting
+              {formatClinicalDate(story.followup_date)}
+              {fastingSuffix}
             </span>
           </Link>
         </div>
@@ -182,7 +186,7 @@ export function StoryPage() {
             to="/prep"
             className="pressable inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-teal-brand px-4 py-2 text-sm font-semibold text-white hover:bg-teal-brand-hover sm:ml-auto"
           >
-            Open 9 Feb prep sheet
+            Open visit prep sheet
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         </div>
@@ -326,7 +330,9 @@ export function StoryPage() {
         {activeSection === 'checks' ? (
           <>
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-xl font-semibold text-ink">Worth checking before 9 February</h2>
+              <h2 className="text-xl font-semibold text-ink">
+                Worth checking before your next visit
+              </h2>
               <Link
                 to="/history"
                 search={{ tab: 'medicines' }}
@@ -349,7 +355,7 @@ export function StoryPage() {
                 <div className="rounded-2xl border border-teal-brand/20 bg-mint-tint p-5 text-sm text-ink">
                   <p className="font-semibold text-teal-brand">All clear</p>
                   <p className="mt-1 text-ink/85">
-                    Nothing needs checking before 9 February right now.
+                    Nothing needs checking before your next visit right now.
                   </p>
                 </div>
               ) : null
@@ -387,7 +393,7 @@ export function StoryPage() {
                         ) : (
                           <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                         )}
-                        {isUpToDate ? 'Up to date' : 'Ask on 9 Feb'}
+                        {isUpToDate ? 'Up to date' : 'Ask at visit'}
                       </span>
                     </div>
                     <h3 className="mt-2.5 text-base font-semibold text-ink">{item.label}</h3>

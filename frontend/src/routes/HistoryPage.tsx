@@ -206,7 +206,7 @@ function MetforminConfirmCard({
         {alreadyInQuestions ? (
           <span className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-teal-brand/25 bg-white/90 px-4 py-2 text-sm font-medium text-teal-brand">
             <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-            In your 9 Feb questions
+            In your visit questions
           </span>
         ) : (
           <button
@@ -216,7 +216,7 @@ function MetforminConfirmCard({
             className="pressable inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-brand px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-60"
           >
             <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-            {isAdding ? 'Adding…' : 'Add to 9 Feb questions'}
+            {isAdding ? 'Adding…' : 'Add to visit questions'}
           </button>
         )}
 
@@ -567,7 +567,7 @@ export function HistoryPage() {
         source_quote: cite?.quote ?? null,
       },
       {
-        onSuccess: () => notify('Metformin dose question added to your 9 Feb list.'),
+        onSuccess: () => notify('Metformin dose question added to your visit list.'),
       }
     );
   }

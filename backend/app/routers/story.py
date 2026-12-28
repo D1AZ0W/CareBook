@@ -13,6 +13,7 @@ from app.models import (
 )
 from app.rules.conflicts import evaluate_conflicts
 from app.rules.medicines import reconcile_medicines
+from app.rules.prep import get_next_appointment
 from app.rules.trends import compute_trends
 
 router = APIRouter(prefix="/api/v1", tags=["story"])
@@ -109,13 +110,18 @@ def get_story(conn: DbDep, settings: SettingsDep) -> StoryResponse:
         for r in prev_rows
     ]
 
-    conflicts = evaluate_conflicts(conn, settings.reference_date, settings.followup_date)
+    next_appt, effective_date, days_until = get_next_appointment(
+        conn, settings.reference_date, settings.followup_date
+    )
+    conflicts = evaluate_conflicts(conn, settings.reference_date, effective_date)
     top_conflicts = [c for c in conflicts.items if c.severity in {"urgent", "amber"}][:4]
 
     return StoryResponse(
         reference_date=settings.reference_date.isoformat(),
-        followup_date=settings.followup_date.isoformat(),
-        days_until_visit=(settings.followup_date - settings.reference_date).days,
+        followup_date=effective_date.isoformat(),
+        days_until_visit=days_until,
+        days_until_next_visit=days_until,
+        next_appointment=next_appt,
         patient=patient,
         allergies=allergy_summaries,
         headline_metrics=headline_metrics,

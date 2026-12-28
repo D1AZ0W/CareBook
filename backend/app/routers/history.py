@@ -19,6 +19,7 @@ from app.models import (
     QuickPreset,
 )
 from app.rules.conflicts import evaluate_conflicts
+from app.rules.prep import get_next_appointment
 
 router = APIRouter(prefix="/api/v1", tags=["history"])
 
@@ -121,7 +122,10 @@ def list_history(
         f"SELECT * FROM patient_history_items {where} ORDER BY category ASC, id DESC",
         params,
     ).fetchall()
-    conflicts = evaluate_conflicts(conn, settings.reference_date, settings.followup_date)
+    _, effective_date, _ = get_next_appointment(
+        conn, settings.reference_date, settings.followup_date
+    )
+    conflicts = evaluate_conflicts(conn, settings.reference_date, effective_date)
     return HistoryListResponse(
         items=[_row_to_item(r) for r in rows],
         quick_presets=QUICK_PRESETS,
@@ -158,7 +162,10 @@ def create_history_item(
         )
         new_id = int(cur.lastrowid)
     row = conn.execute("SELECT * FROM patient_history_items WHERE id = ?", (new_id,)).fetchone()
-    conflicts = evaluate_conflicts(conn, settings.reference_date, settings.followup_date)
+    _, effective_date, _ = get_next_appointment(
+        conn, settings.reference_date, settings.followup_date
+    )
+    conflicts = evaluate_conflicts(conn, settings.reference_date, effective_date)
     return HistoryMutationResponse(item=_row_to_item(row), conflicts=conflicts)
 
 
@@ -202,7 +209,10 @@ def update_history_item(
             (new_label, new_structured, new_notes, new_active, new_recorded, now, item_id),
         )
     row = conn.execute("SELECT * FROM patient_history_items WHERE id = ?", (item_id,)).fetchone()
-    conflicts = evaluate_conflicts(conn, settings.reference_date, settings.followup_date)
+    _, effective_date, _ = get_next_appointment(
+        conn, settings.reference_date, settings.followup_date
+    )
+    conflicts = evaluate_conflicts(conn, settings.reference_date, effective_date)
     return HistoryMutationResponse(item=_row_to_item(row), conflicts=conflicts)
 
 
@@ -216,7 +226,10 @@ def delete_history_item(
         cur = conn.execute("DELETE FROM patient_history_items WHERE id = ?", (item_id,))
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="History item not found")
-    conflicts = evaluate_conflicts(conn, settings.reference_date, settings.followup_date)
+    _, effective_date, _ = get_next_appointment(
+        conn, settings.reference_date, settings.followup_date
+    )
+    conflicts = evaluate_conflicts(conn, settings.reference_date, effective_date)
     return HistoryDeleteResponse(deleted_id=item_id, conflicts=conflicts)
 
 
@@ -226,7 +239,10 @@ def reset_demo_data(conn: DbDep, settings: SettingsDep) -> DemoResetResponse:
     history_count = int(conn.execute("SELECT COUNT(*) FROM patient_history_items").fetchone()[0])
     questions_count = int(conn.execute("SELECT COUNT(*) FROM doctor_questions").fetchone()[0])
     checklist_count = int(conn.execute("SELECT COUNT(*) FROM prep_checklist_items").fetchone()[0])
-    conflicts = evaluate_conflicts(conn, settings.reference_date, settings.followup_date)
+    _, effective_date, _ = get_next_appointment(
+        conn, settings.reference_date, settings.followup_date
+    )
+    conflicts = evaluate_conflicts(conn, settings.reference_date, effective_date)
     return DemoResetResponse(
         reset=True,
         history_count=history_count,

@@ -53,7 +53,7 @@ export function ConflictCard({ conflict, showQuotesByDefault = false }: Conflict
         source_quote: primaryCite?.quote ?? null,
       },
       {
-        onSuccess: () => notify('Added to your 9 Feb doctor questions.'),
+        onSuccess: () => notify('Added to your visit questions.'),
       }
     );
   }
@@ -103,7 +103,7 @@ export function ConflictCard({ conflict, showQuotesByDefault = false }: Conflict
           {conflict.already_in_questions ? (
             <span className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-teal-brand/25 bg-white/90 px-4 py-2 text-sm font-medium text-teal-brand">
               <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-              In your 9 Feb questions
+              In your visit questions
             </span>
           ) : (
             <button
@@ -113,7 +113,7 @@ export function ConflictCard({ conflict, showQuotesByDefault = false }: Conflict
               className="pressable inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-brand px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-60"
             >
               <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-              {addQuestion.isPending ? 'Adding…' : 'Add to 9 Feb questions'}
+              {addQuestion.isPending ? 'Adding…' : 'Add to visit questions'}
             </button>
           )}
         </div>

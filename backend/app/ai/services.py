@@ -1,7 +1,7 @@
 import json
 import re
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Literal
 
 from fastapi import HTTPException
@@ -335,18 +335,18 @@ def match_conversational_reply(question: str) -> str | None:
     if normalized in _GREETING_PHRASES:
         return (
             "Hello Maya! You can ask me about your 2026 test results, medicine strips, "
-            "clinic visits, or what to ask Dr. A. Sample on 9 February."
+            "clinic visits, or what to ask Dr. A. Sample at your next visit."
         )
     if normalized in _THANKS_PHRASES:
         return (
             "You're welcome, Maya! Feel free to ask anytime about your 2026 health story, "
-            "medicine strips, or your 9 February questions."
+            "medicine strips, or your visit questions."
         )
     if normalized in _HELP_PHRASES:
         return (
             "I'm CareBook, your calm offline guide to your 10 medical documents and My History. "
             "Try asking about your 2026 test results, medicine strips, allergies, July hospital "
-            "stay, or what to ask Dr. A. Sample on 9 February."
+            "stay, or what to ask Dr. A. Sample at your next visit."
         )
     return None
 
@@ -825,19 +825,22 @@ def _build_daughter_context(
         _add_doc(8, "No signs of diabetic eye disease (2 Aug 2026).")
         _add_doc(9, "Influenza vaccine given 15 Sep 2026.")
 
+    next_dt = date.fromisoformat(prep.followup_date)
+    next_visit_label = f"{next_dt.day} {next_dt.strftime('%b %Y')}"
+
     if "medicines_and_feb_visit" in topics:
         active = ", ".join(f"{m.medicine_name} {m.dose}" for m in meds.active_confirmed)
         fact_lines.append(
             f"Medicines: {active}. Metformin dose has a record mismatch "
             "(500 mg in Jul hospital note vs 1000 mg in May clinic note) — to confirm with Dr. A. Sample. "
             "Penicillin allergy (skin rash) stays flagged in 6 records. "
-            f"Next visit: 9 Feb 2027 ({prep.days_until_visit} days away) with an 8-hour fasting blood test "
+            f"Next visit: {next_visit_label} ({prep.days_until_next_visit} days away) with an 8-hour fasting blood test "
             "(water allowed), bring all strips, ask about pneumonia vaccine and yearly urine kidney check."
         )
         fallback_lines.append(
             f"\n• Medicines & next visit: Regular strips include {active}. I am double-checking "
             "my Metformin dose (500 mg vs 1000 mg) with Dr. A. Sample so all my records match, "
-            f"and my next visit is 9 Feb 2027 ({prep.days_until_visit} days away) with an 8-hour "
+            f"and my next visit is {next_visit_label} ({prep.days_until_next_visit} days away) with an 8-hour "
             "fasting blood test (water allowed). I will also ask about the pneumonia vaccine."
         )
         _add_doc(5, "Metformin increased to 1000 mg twice daily; Losartan 50 mg started.")
@@ -851,6 +854,8 @@ def _build_daughter_context(
     allowed = _extract_allowed_numbers(facts_text) | {
         str(settings.reference_date.year),
         str(settings.reference_date.day),
+        str(next_dt.year),
+        str(next_dt.day),
         "2026",
         "2027",
         "9",

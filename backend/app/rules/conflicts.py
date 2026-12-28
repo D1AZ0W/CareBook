@@ -648,8 +648,9 @@ def evaluate_conflicts(
             )
             break
 
-    # ── C. Preventive Care & Feb 9 Readiness (anchored to REFERENCE_DATE) ──────
+    # ── C. Preventive Care & Visit Readiness (anchored to REFERENCE_DATE) ──────
     days_until = (followup_date - reference_date).days
+    visit_label = f"{followup_date.day} {followup_date.strftime('%B')}"
     countdown_phrase = (
         f"{days_until} days away"
         if days_until > 0
@@ -659,13 +660,13 @@ def evaluate_conflicts(
         rule_code="PREP_FEB9_COUNTDOWN_AND_FASTING",
         category="preventive",
         severity="info",
-        title=f"9 February visit is {countdown_phrase} (fasting test)",
+        title=f"{visit_label} visit is {countdown_phrase} (fasting test)",
         message=(
             "Dr. A. Sample asked for a fasting blood test on 2027-02-09: do not eat for 8 hours "
             "before the test (water is allowed), bring all current medicine strips, and return "
             "unused old strips to the pharmacy."
         ),
-        patient_action="Review your Feb 9 checklist and questions a day before your appointment.",
+        patient_action="Review your Visit Prep checklist and questions a day before your appointment.",
         suggested_question=None,
         citations=[
             _doc_cite(

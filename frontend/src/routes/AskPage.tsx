@@ -31,7 +31,7 @@ import { formatChatTimestamp } from '@/lib/format';
 const STARTER_QUESTIONS = [
   'Should I take 500 mg or 1000 mg of Metformin tonight?',
   'How did my blood sugar, blood pressure, and weight improve in 2026?',
-  'Which medicine strips should I bring to my 9 Feb visit?',
+  'Which medicine strips should I bring to my next visit?',
   'Am I allergic to any medicines, and what happened in July?',
 ];
 
@@ -176,7 +176,7 @@ export function AskPage() {
         source_quote: primary?.excerpt ?? null,
       },
       {
-        onSuccess: () => notify('Added to your 9 Feb doctor questions.'),
+        onSuccess: () => notify('Added to your visit questions.'),
       }
     );
   }
@@ -255,7 +255,7 @@ export function AskPage() {
             {added ? (
               <span className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-teal-brand/20 bg-mint-tint px-3.5 py-1.5 text-sm font-medium text-teal-brand">
                 <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-                In your 9 Feb questions
+                In your visit questions
               </span>
             ) : (
               <button
@@ -265,7 +265,7 @@ export function AskPage() {
                 className="pressable inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-teal-brand px-4 py-2 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-60"
               >
                 <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                Add to 9 Feb questions
+                Add to visit questions
               </button>
             )}
           </div>

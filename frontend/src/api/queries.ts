@@ -7,6 +7,9 @@ import {
 } from '@tanstack/react-query';
 import { ApiError, fetchJson } from './client';
 import type {
+  AppointmentCreate,
+  AppointmentOut,
+  AppointmentUpdate,
   AskRequest,
   AskResponse,
   ChatClearResponse,
@@ -235,6 +238,7 @@ export function useResetDemoData() {
       qc.setQueryData(carebookKeys.conflicts(), res.conflicts);
       return Promise.all([
         invalidateClinicalState(qc),
+        qc.invalidateQueries({ queryKey: carebookKeys.health() }),
         qc.invalidateQueries({ queryKey: carebookKeys.chat() }),
         qc.invalidateQueries({ queryKey: carebookKeys.daughterUpdate() }),
       ]);
@@ -371,5 +375,49 @@ export function useTogglePrepChecklist() {
         body: JSON.stringify({ is_completed: isCompleted }),
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: carebookKeys.prep() }),
+  });
+}
+
+function invalidateVisitSchedule(qc: ReturnType<typeof useQueryClient>) {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: carebookKeys.prep() }),
+    qc.invalidateQueries({ queryKey: carebookKeys.story() }),
+    qc.invalidateQueries({ queryKey: carebookKeys.conflicts() }),
+    qc.invalidateQueries({ queryKey: carebookKeys.health() }),
+  ]);
+}
+
+export function useCreateAppointment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: AppointmentCreate) =>
+      fetchJson<AppointmentOut>('/api/v1/prep/appointments', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => invalidateVisitSchedule(qc),
+  });
+}
+
+export function useUpdateAppointment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: number; payload: AppointmentUpdate }) =>
+      fetchJson<AppointmentOut>(`/api/v1/prep/appointments/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => invalidateVisitSchedule(qc),
+  });
+}
+
+export function useDeleteAppointment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) =>
+      fetchJson<{ deleted_id: number }>(`/api/v1/prep/appointments/${id}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: () => invalidateVisitSchedule(qc),
   });
 }

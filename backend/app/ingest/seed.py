@@ -267,6 +267,50 @@ def ingest_documents(
     )
 
 
+def _insert_default_appointment(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    now: str,
+) -> None:
+    followup_iso = settings.followup_date.isoformat()
+    conn.execute(
+        """
+        INSERT INTO appointments (
+            title, appointment_date, location, notes, fasting_required,
+            source_type, source_doc_id, original_doc_date, is_primary,
+            status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, 1, 'document', 10, ?, 1, 'upcoming', ?, ?)
+        """,
+        (
+            "General Medicine Follow-Up — Dr. A. Sample",
+            followup_iso,
+            "Sample Valley Clinic",
+            (
+                "Fasting blood test (do not eat for 8 hours; water allowed). "
+                "Bring all current medicine strips; discuss pneumonia vaccine."
+            ),
+            followup_iso,
+            now,
+            now,
+        ),
+    )
+
+
+def ensure_default_appointment(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    *,
+    now: str | None = None,
+) -> None:
+    """Backfill the Document 10 visit on existing DBs without wiping Lane 2 data."""
+    count = int(conn.execute("SELECT COUNT(*) FROM appointments").fetchone()[0])
+    if count > 0:
+        return
+    ts = now or _utc_now()
+    with conn:
+        _insert_default_appointment(conn, settings, ts)
+
+
 def seed_lane2_demo(
     conn: sqlite3.Connection,
     settings: Settings,
@@ -274,6 +318,9 @@ def seed_lane2_demo(
     force_reset: bool = False,
 ) -> bool:
     """Seed realistic Dec 28, 2026 Maya My History state into Lane 2."""
+    # Ensure existing populated DBs receive the seeded Document 10 visit on startup.
+    if not force_reset:
+        ensure_default_appointment(conn, settings)
     existing_count = conn.execute("SELECT COUNT(*) FROM patient_history_items").fetchone()[0]
     if existing_count > 0 and not force_reset:
         return False
@@ -398,7 +445,7 @@ def seed_lane2_demo(
     checklist_rows = [
         (
             "fasting_8hr",
-            "Do not eat for 8 hours before the 9 Feb blood test (water is allowed)",
+            "Do not eat for 8 hours before the fasting blood test (water is allowed)",
             "fasting",
             10,
             "Next visit 2027-02-09, with a fasting blood test. Do not eat for 8 hours before the test. Water is allowed.",
@@ -457,6 +504,8 @@ def seed_lane2_demo(
         conn.execute("DELETE FROM prep_checklist_items")
         conn.execute("DELETE FROM chat_messages")
         conn.execute("DELETE FROM daughter_update_drafts")
+        conn.execute("DELETE FROM appointments")
+        _insert_default_appointment(conn, settings, now)
 
         for category, label, structured, notes, is_active, recorded_date in history_rows:
             conn.execute(

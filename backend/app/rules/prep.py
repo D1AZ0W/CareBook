@@ -2,6 +2,7 @@ import sqlite3
 from datetime import date
 
 from app.models import (
+    AppointmentOut,
     DoctorQuestionOut,
     FollowupActionOut,
     PrepChecklistItemOut,
@@ -10,12 +11,69 @@ from app.models import (
 from app.rules.conflicts import evaluate_conflicts
 
 
+def row_to_appointment(row: sqlite3.Row) -> AppointmentOut:
+    return AppointmentOut(
+        id=int(row["id"]),
+        title=str(row["title"]),
+        appointment_date=str(row["appointment_date"]),
+        location=str(row["location"]),
+        notes=str(row["notes"]),
+        fasting_required=bool(row["fasting_required"]),
+        source_type=str(row["source_type"]),
+        source_doc_id=row["source_doc_id"],
+        source_doc_title=row["doc_title"],
+        source_doc_date=row["doc_date"],
+        original_doc_date=row["original_doc_date"],
+        is_primary=bool(row["is_primary"]),
+        status=str(row["status"]),
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def list_appointments(conn: sqlite3.Connection) -> list[AppointmentOut]:
+    rows = conn.execute(
+        """
+        SELECT a.*, d.title AS doc_title, d.doc_date
+        FROM appointments a
+        LEFT JOIN documents d ON d.id = a.source_doc_id
+        ORDER BY CASE WHEN a.status = 'upcoming' THEN 0 ELSE 1 END,
+                 a.appointment_date ASC,
+                 a.is_primary DESC,
+                 a.id ASC
+        """
+    ).fetchall()
+    return [row_to_appointment(r) for r in rows]
+
+
+def get_next_appointment(
+    conn: sqlite3.Connection,
+    reference_date: date,
+    fallback_date: date,
+) -> tuple[AppointmentOut | None, date, int]:
+    upcoming = [a for a in list_appointments(conn) if a.status == "upcoming"]
+    if not upcoming:
+        return None, fallback_date, (fallback_date - reference_date).days
+    ref_iso = reference_date.isoformat()
+    chosen = next((a for a in upcoming if a.appointment_date >= ref_iso), upcoming[0])
+    effective_date = date.fromisoformat(chosen.appointment_date)
+    return chosen, effective_date, (effective_date - reference_date).days
+
+
 def build_prep_summary(
     conn: sqlite3.Connection,
     reference_date: date,
     followup_date: date,
 ) -> PrepResponse:
-    days_until = (followup_date - reference_date).days
+    appointments = list_appointments(conn)
+    next_appt, effective_date, days_until = get_next_appointment(
+        conn, reference_date, followup_date
+    )
+    fasting_note = (
+        "Do not eat for 8 hours before the blood test. Water is allowed."
+        if (next_appt is None or next_appt.fasting_required)
+        else "No fasting required for this visit."
+    )
     action_rows = conn.execute(
         """
         SELECT f.*, d.title AS doc_title, d.doc_date
@@ -81,16 +139,19 @@ def build_prep_summary(
         for r in question_rows
     ]
 
-    conflicts = evaluate_conflicts(conn, reference_date, followup_date)
+    conflicts = evaluate_conflicts(conn, reference_date, effective_date)
     suggested_questions = [
         c for c in conflicts.items if c.suggested_question and not c.already_in_questions
     ]
 
     return PrepResponse(
         reference_date=reference_date.isoformat(),
-        followup_date=followup_date.isoformat(),
+        followup_date=effective_date.isoformat(),
         days_until_visit=days_until,
-        fasting_note="Do not eat for 8 hours before the blood test. Water is allowed.",
+        days_until_next_visit=days_until,
+        next_appointment=next_appt,
+        appointments=appointments,
+        fasting_note=fasting_note,
         followup_actions=followup_actions,
         checklist=checklist,
         questions=questions,

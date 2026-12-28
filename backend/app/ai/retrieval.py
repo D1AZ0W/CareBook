@@ -7,6 +7,7 @@ from app.db import sanitize_fts5_query
 from app.models import LEAFLET_DISCLAIMER, AiCitation
 from app.rules.conflicts import evaluate_conflicts
 from app.rules.medicines import reconcile_medicines
+from app.rules.prep import get_next_appointment
 from app.rules.trends import compute_trends
 
 STOPWORDS = {
@@ -578,7 +579,10 @@ def retrieve_evidence(
         _register_citation(evidence, cite_id, citation, line, "my_history")
 
     # 3. Attach compact pre-computed deterministic facts & alerts
-    conflicts = evaluate_conflicts(conn, settings.reference_date, settings.followup_date)
+    next_appt, effective_date, days = get_next_appointment(
+        conn, settings.reference_date, settings.followup_date
+    )
+    conflicts = evaluate_conflicts(conn, settings.reference_date, effective_date)
     if matched_concepts & {"sugar", "bp", "cholesterol", "weight", "kidney", "progress"}:
         trends = compute_trends(conn, settings.reference_date)
         wanted_metrics: set[str] = set()
@@ -613,10 +617,14 @@ def retrieve_evidence(
         evidence.verified_facts_lines.append(f"- Old / stopped strips to return: {stopped}")
 
     if "followup" in matched_concepts or "progress" in matched_concepts:
-        days = (settings.followup_date - settings.reference_date).days
+        fasting_text = (
+            "8-hour fasting blood test (water allowed)."
+            if (next_appt is None or next_appt.fasting_required)
+            else "no fasting required."
+        )
         evidence.verified_facts_lines.append(
-            f"- Next visit: {settings.followup_date.isoformat()} ({days} days from "
-            f"{settings.reference_date.isoformat()}); 8-hour fasting blood test (water allowed)."
+            f"- Next visit: {effective_date.isoformat()} ({days} days from "
+            f"{settings.reference_date.isoformat()}); {fasting_text}"
         )
 
     if "allergy" in matched_concepts or "hospital" in matched_concepts:

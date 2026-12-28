@@ -307,10 +307,51 @@ export interface FollowupActionOut {
   source_quote: string;
 }
 
+export type AppointmentSourceType = 'document' | 'my_history';
+export type AppointmentStatus = 'upcoming' | 'completed' | 'cancelled';
+
+export interface AppointmentOut {
+  id: number;
+  title: string;
+  appointment_date: string;
+  location: string;
+  notes: string;
+  fasting_required: boolean;
+  source_type: AppointmentSourceType;
+  source_doc_id: number | null;
+  source_doc_title: string | null;
+  source_doc_date: string | null;
+  original_doc_date: string | null;
+  is_primary: boolean;
+  status: AppointmentStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AppointmentCreate {
+  title: string;
+  appointment_date: string;
+  location?: string;
+  notes?: string;
+  fasting_required?: boolean;
+}
+
+export interface AppointmentUpdate {
+  title?: string;
+  appointment_date?: string;
+  location?: string;
+  notes?: string;
+  fasting_required?: boolean;
+  status?: AppointmentStatus;
+}
+
 export interface PrepResponse {
   reference_date: string;
   followup_date: string;
   days_until_visit: number;
+  days_until_next_visit: number;
+  next_appointment: AppointmentOut | null;
+  appointments: AppointmentOut[];
   fasting_note: string;
   followup_actions: FollowupActionOut[];
   checklist: PrepChecklistItemOut[];
@@ -370,6 +411,8 @@ export interface StoryResponse {
   reference_date: string;
   followup_date: string;
   days_until_visit: number;
+  days_until_next_visit: number;
+  next_appointment: AppointmentOut | null;
   patient: PatientProfile;
   allergies: AllergySummaryOut[];
   headline_metrics: MetricTrajectory[];

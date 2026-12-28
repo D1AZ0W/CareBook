@@ -146,7 +146,7 @@ function LiveChecksDrawer({ onClose }: { onClose: () => void }) {
             <details className="rounded-2xl border border-border-soft bg-paper-surface p-4">
               <summary className="flex cursor-pointer select-none items-center gap-2 text-sm font-semibold text-ink">
                 <Info className="h-4 w-4 shrink-0 text-teal-brand" aria-hidden="true" />
-                Upcoming 9 Feb reminders ({preventiveItems.length})
+                Upcoming visit reminders ({preventiveItems.length})
               </summary>
               <div className="mt-3 space-y-3">
                 {preventiveItems.map((item, idx) => (

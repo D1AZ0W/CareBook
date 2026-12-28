@@ -166,6 +166,24 @@ CREATE TABLE IF NOT EXISTS prep_checklist_items (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS appointments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    appointment_date TEXT NOT NULL,
+    location TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    fasting_required INTEGER NOT NULL DEFAULT 0,
+    source_type TEXT NOT NULL CHECK(source_type IN ('document', 'my_history')),
+    source_doc_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
+    original_doc_date TEXT,
+    is_primary INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'upcoming' CHECK(
+        status IN ('upcoming', 'completed', 'cancelled')
+    ),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS chat_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id TEXT NOT NULL DEFAULT 'default',
@@ -205,6 +223,8 @@ CREATE INDEX IF NOT EXISTS idx_history_cat_active
     ON patient_history_items(category, is_active);
 CREATE INDEX IF NOT EXISTS idx_allergies_doc
     ON allergies(document_id);
+CREATE INDEX IF NOT EXISTS idx_appointments_date
+    ON appointments(status, appointment_date);
 """
 
 

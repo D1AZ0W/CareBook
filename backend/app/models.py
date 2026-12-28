@@ -1,6 +1,7 @@
+from datetime import date
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 LEAFLET_DISCLAIMER = "General info — Dr. A. Sample's instructions come first."
 
@@ -277,6 +278,61 @@ class PrepChecklistUpdate(BaseModel):
     is_completed: bool
 
 
+AppointmentSourceType = Literal["document", "my_history"]
+AppointmentStatus = Literal["upcoming", "completed", "cancelled"]
+
+
+def _validate_iso_date(value: str) -> str:
+    return date.fromisoformat(value.strip()).isoformat()
+
+
+class AppointmentOut(BaseModel):
+    id: int
+    title: str
+    appointment_date: str
+    location: str
+    notes: str
+    fasting_required: bool
+    source_type: AppointmentSourceType
+    source_doc_id: int | None = None
+    source_doc_title: str | None = None
+    source_doc_date: str | None = None
+    original_doc_date: str | None = None
+    is_primary: bool
+    status: AppointmentStatus
+    created_at: str
+    updated_at: str
+
+
+class AppointmentCreate(BaseModel):
+    title: NonEmptyStr
+    appointment_date: str
+    location: str = ""
+    notes: str = ""
+    fasting_required: bool = False
+
+    @field_validator("appointment_date")
+    @classmethod
+    def _check_date(cls, value: str) -> str:
+        return _validate_iso_date(value)
+
+
+class AppointmentUpdate(BaseModel):
+    title: NonEmptyStr | None = None
+    appointment_date: str | None = None
+    location: str | None = None
+    notes: str | None = None
+    fasting_required: bool | None = None
+    status: AppointmentStatus | None = None
+
+    @field_validator("appointment_date")
+    @classmethod
+    def _check_date(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_iso_date(value)
+
+
 class DoctorQuestionCreate(BaseModel):
     question_text: NonEmptyStr
     reason_text: str = ""
@@ -324,6 +380,9 @@ class PrepResponse(BaseModel):
     reference_date: str
     followup_date: str
     days_until_visit: int
+    days_until_next_visit: int
+    next_appointment: AppointmentOut | None = None
+    appointments: list[AppointmentOut] = Field(default_factory=list)
     fasting_note: str
     followup_actions: list[FollowupActionOut]
     checklist: list[PrepChecklistItemOut]
@@ -383,6 +442,8 @@ class StoryResponse(BaseModel):
     reference_date: str
     followup_date: str
     days_until_visit: int
+    days_until_next_visit: int
+    next_appointment: AppointmentOut | None = None
     patient: PatientProfile
     allergies: list[AllergySummaryOut]
     headline_metrics: list[MetricTrajectory]

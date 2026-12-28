@@ -23,12 +23,13 @@ import {
 } from '@/api/queries';
 import { useToast } from '@/components/layout/ToastContext';
 import { useLiveChecks } from '@/components/safety/LiveChecksContext';
+import { formatShortDayMonth } from '@/lib/format';
 
 const NAV_ITEMS = [
   { to: '/' as const, label: 'My Story', icon: HeartPulse },
   { to: '/history' as const, label: 'Meds & History', icon: Pill },
   { to: '/ask' as const, label: 'Ask CareBook', icon: MessageCircleQuestion },
-  { to: '/prep' as const, label: '9 Feb Prep', icon: CalendarCheck },
+  { to: '/prep' as const, label: 'Visit Prep', icon: CalendarCheck },
   { to: '/documents' as const, label: 'Documents', icon: FileText },
 ];
 
@@ -52,7 +53,22 @@ export function AppShell({ children }: { children: ReactNode }) {
   const hasUrgent = safetyConflicts.some((c) => c.severity === 'urgent');
   const hasAmber = safetyConflicts.some((c) => c.severity === 'amber');
   const questionsCount = prepQuery.data?.questions.length ?? 0;
-  const daysUntil = storyQuery.data?.days_until_visit ?? 43;
+  const nextVisitDate =
+    prepQuery.data?.followup_date ?? storyQuery.data?.followup_date ?? '2027-02-09';
+  const nextVisitShort = formatShortDayMonth(nextVisitDate);
+  const daysUntil =
+    prepQuery.data?.days_until_next_visit ??
+    storyQuery.data?.days_until_next_visit ??
+    storyQuery.data?.days_until_visit ??
+    43;
+  const countdownSummary =
+    daysUntil === 0
+      ? `Visit today (${nextVisitShort})`
+      : daysUntil === 1
+        ? `1 day to ${nextVisitShort}`
+        : daysUntil > 0
+          ? `${daysUntil} days to ${nextVisitShort}`
+          : `${Math.abs(daysUntil)} days past ${nextVisitShort}`;
 
   useEffect(() => {
     if (!confirmOpen) return;
@@ -173,7 +189,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         {/* Desktop Top Utility Bar */}
         <header className="no-print sticky top-0 z-30 hidden items-center justify-between border-b border-border-soft/80 bg-paper/95 px-10 py-2.5 backdrop-blur-sm lg:flex">
           <p className="tabular-nums text-xs font-medium text-muted">
-            Maya Example · SV-0001 · {daysUntil} days to 9 Feb
+            Maya Example · SV-0001 · {countdownSummary}
           </p>
           <div className="flex items-center gap-2">
             <button
@@ -195,7 +211,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               className="pressable inline-flex min-h-10 items-center gap-2 rounded-full border border-teal-brand/25 bg-mint-tint px-3.5 py-1.5 text-sm font-semibold text-teal-brand hover:bg-teal-brand/10"
             >
               <CalendarCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>9 Feb</span>
+              <span>Next visit · {nextVisitShort}</span>
               <span className="tabular-nums inline-flex min-w-5 items-center justify-center rounded-full bg-teal-brand px-1.5 py-0.5 text-xs font-bold leading-none text-white">
                 {questionsCount}
               </span>
@@ -231,11 +247,11 @@ export function AppShell({ children }: { children: ReactNode }) {
             </button>
             <Link
               to="/prep"
-              aria-label={`9 Feb questions (${questionsCount})`}
+              aria-label={`Next visit ${nextVisitShort}, ${questionsCount} questions`}
               className="pressable inline-flex min-h-10 items-center gap-1 rounded-full border border-teal-brand/25 bg-mint-tint px-2.5 py-1 text-xs font-semibold text-teal-brand"
             >
               <CalendarCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>9 Feb</span>
+              <span>{nextVisitShort}</span>
               <span className="tabular-nums inline-flex min-w-4.5 items-center justify-center rounded-full bg-teal-brand px-1 py-0.5 text-[11px] font-bold leading-none text-white">
                 {questionsCount}
               </span>
@@ -272,8 +288,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                 ? 'History'
                 : label === 'Ask CareBook'
                   ? 'Ask'
-                  : label === '9 Feb Prep'
-                    ? '9 Feb'
+                  : label === 'Visit Prep'
+                    ? 'Prep'
                     : label;
             return (
               <Link
@@ -311,8 +327,8 @@ export function AppShell({ children }: { children: ReactNode }) {
               Reset My History demo data?
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-muted">
-              This restores your My History notes, checklist, and 9 February questions back to the
-              28 Dec 2026 starting state. Your 10 clinic records stay untouched.
+              This restores your My History notes, checklist, appointments, and visit questions
+              back to the 28 Dec 2026 starting state. Your 10 clinic records stay untouched.
             </p>
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button

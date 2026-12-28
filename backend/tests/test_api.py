@@ -115,3 +115,74 @@ def test_prep_checklist_and_doctor_questions_crud_idempotent(client) -> None:
 
     assert client.delete(f"/api/v1/prep/questions/{q_id}").status_code == 200
     assert client.delete(f"/api/v1/prep/questions/{q_id}").status_code == 404
+
+
+def test_appointments_crud_reschedule_and_dynamic_countdown(client) -> None:
+    prep = client.get("/api/v1/prep").json()
+    assert prep["days_until_visit"] == 43
+    assert prep["days_until_next_visit"] == 43
+    assert len(prep["appointments"]) == 1
+
+    primary = prep["appointments"][0]
+    assert primary["source_type"] == "document"
+    assert primary["source_doc_id"] == 10
+    assert primary["appointment_date"] == "2027-02-09"
+    assert primary["original_doc_date"] == "2027-02-09"
+
+    # Lane 1 clinic-recorded visit cannot be deleted
+    assert client.delete(f"/api/v1/prep/appointments/{primary['id']}").status_code == 400
+
+    # Rescheduling preserves original_doc_date and shifts countdown everywhere
+    rescheduled = client.patch(
+        f"/api/v1/prep/appointments/{primary['id']}",
+        json={"appointment_date": "2027-02-20"},
+    )
+    assert rescheduled.status_code == 200
+    assert rescheduled.json()["appointment_date"] == "2027-02-20"
+    assert rescheduled.json()["source_type"] == "document"
+    assert rescheduled.json()["source_doc_id"] == 10
+    assert rescheduled.json()["original_doc_date"] == "2027-02-09"
+
+    prep_after_reschedule = client.get("/api/v1/prep").json()
+    story_after_reschedule = client.get("/api/v1/story").json()
+    assert prep_after_reschedule["days_until_next_visit"] == 54
+    assert story_after_reschedule["days_until_next_visit"] == 54
+    assert story_after_reschedule["followup_date"] == "2027-02-20"
+
+    # Adding an earlier My History visit becomes the next active countdown
+    created = client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Lab check with Dr. A. Sample",
+            "appointment_date": "2027-01-15",
+            "location": "Sample Valley Clinic",
+            "fasting_required": False,
+        },
+    )
+    assert created.status_code == 201
+    new_appt = created.json()
+    assert new_appt["source_type"] == "my_history"
+
+    prep_earlier = client.get("/api/v1/prep").json()
+    story_earlier = client.get("/api/v1/story").json()
+    conflicts_earlier = client.get("/api/v1/conflicts").json()
+    assert prep_earlier["followup_date"] == "2027-01-15"
+    assert prep_earlier["days_until_next_visit"] == 18
+    assert story_earlier["followup_date"] == "2027-01-15"
+    assert story_earlier["days_until_next_visit"] == 18
+    assert any(
+        c["rule_code"] == "PREP_FEB9_COUNTDOWN_AND_FASTING"
+        and "15 January visit is 18 days away" in c["title"]
+        for c in conflicts_earlier["items"]
+    )
+
+    # Deleting the user-added visit restores the rescheduled Doc 10 countdown
+    assert client.delete(f"/api/v1/prep/appointments/{new_appt['id']}").status_code == 200
+    assert client.get("/api/v1/prep").json()["days_until_next_visit"] == 54
+
+    # Reset demo data restores Doc 10 to 2027-02-09 (43 days)
+    assert client.post("/api/v1/demo/reset").status_code == 200
+    reset_prep = client.get("/api/v1/prep").json()
+    assert len(reset_prep["appointments"]) == 1
+    assert reset_prep["followup_date"] == "2027-02-09"
+    assert reset_prep["days_until_next_visit"] == 43
