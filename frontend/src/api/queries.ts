@@ -254,7 +254,50 @@ export function useAskCareBook() {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: carebookKeys.chat() }),
+    onSuccess: (res, variables) => {
+      qc.setQueryData<ChatHistoryResponse>(carebookKeys.chat(), (prev) => {
+        const items = prev?.items ?? [];
+        if (res.id !== null && items.some((m) => m.id === res.id)) {
+          return prev;
+        }
+        const tempUserId = -Date.now();
+        const userMsg = {
+          id: tempUserId,
+          role: 'user' as const,
+          content: variables.question.trim(),
+          citations: [],
+          is_uncertain: false,
+          defer_to_doctor: false,
+          suggested_doctor_question: null,
+          source_rule_code: null,
+          used_fallback: false,
+          fallback_reason: null,
+          created_at: res.created_at,
+        };
+        const assistantMsg = {
+          id: res.id ?? tempUserId - 1,
+          role: 'assistant' as const,
+          content: res.answer,
+          citations: res.citations,
+          is_uncertain: res.is_uncertain,
+          defer_to_doctor: res.defer_to_doctor,
+          suggested_doctor_question: res.suggested_doctor_question,
+          source_rule_code: res.source_rule_code,
+          used_fallback: res.used_fallback,
+          fallback_reason: res.fallback_reason ?? null,
+          created_at: res.created_at,
+        };
+        return {
+          session_id: prev?.session_id ?? variables.session_id ?? 'default',
+          items: [...items, userMsg, assistantMsg],
+        };
+      });
+      return Promise.all([
+        qc.invalidateQueries({ queryKey: carebookKeys.chat() }),
+        qc.invalidateQueries({ queryKey: carebookKeys.health() }),
+      ]);
+    },
+    onError: () => qc.invalidateQueries({ queryKey: carebookKeys.health() }),
   });
 }
 
@@ -284,8 +327,12 @@ export function useRegenerateDocumentExplanation(docId: number) {
       }),
     onSuccess: (data) => {
       qc.setQueryData(carebookKeys.docExplanation(docId), data);
-      return qc.invalidateQueries({ queryKey: carebookKeys.documents() });
+      return Promise.all([
+        qc.invalidateQueries({ queryKey: carebookKeys.documents() }),
+        qc.invalidateQueries({ queryKey: carebookKeys.health() }),
+      ]);
     },
+    onError: () => qc.invalidateQueries({ queryKey: carebookKeys.health() }),
   });
 }
 
@@ -299,7 +346,9 @@ export function useGenerateDaughterUpdate() {
       }),
     onSuccess: (data) => {
       qc.setQueryData(carebookKeys.daughterUpdate(), data);
+      return qc.invalidateQueries({ queryKey: carebookKeys.health() });
     },
+    onError: () => qc.invalidateQueries({ queryKey: carebookKeys.health() }),
   });
 }
 

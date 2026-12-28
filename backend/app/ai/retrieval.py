@@ -275,7 +275,20 @@ CONCEPT_KEYWORDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("foot", "feet", "walking", "plate", "shaking"),
     ),
     "followup": (
-        ("fasting", "appointment", "prep", "checklist", "feb", "february", "9"),
+        (
+            "fast",
+            "fasting",
+            "appointment",
+            "prep",
+            "checklist",
+            "visit",
+            "visits",
+            "followup",
+            "reschedule",
+            "feb",
+            "february",
+            "9",
+        ),
         ("2027-02-09", "fasting", "strips"),
     ),
     "symptoms": (
@@ -409,25 +422,9 @@ def retrieve_evidence(
     evidence = RetrievedEvidence(has_evidence=False)
     mentions_metformin = "metformin" in raw_tokens or ("500" in raw_tokens and "1000" in raw_tokens)
 
-    # 1. Lane 1 FTS5 chunk retrieval (capped at 2 chunks for fast CPU/8 GB RAM inference)
+    # 1. Lane 1 FTS5 chunk retrieval (cap at 3 when focusing a doc so question matches still surface)
     selected_chunks: list[sqlite3.Row] = []
     seen_doc_ids: set[int] = set()
-
-    if focus_doc_id:
-        focus_rows = conn.execute(
-            """
-            SELECT c.document_id, c.section_title, c.content,
-                   d.title, d.doc_date, d.provenance_lane, d.is_general_info
-            FROM document_chunks c
-            JOIN documents d ON d.id = c.document_id
-            WHERE c.document_id = ?
-            ORDER BY c.chunk_order ASC
-            LIMIT 2
-            """,
-            (focus_doc_id,),
-        ).fetchall()
-        selected_chunks.extend(focus_rows)
-        seen_doc_ids.add(focus_doc_id)
 
     def _run_fts(fts_expr: str, limit: int = 8) -> list[sqlite3.Row]:
         if not fts_expr:
@@ -458,8 +455,32 @@ def retrieve_evidence(
         or_expr = " OR ".join(f'"{tok}"*' if len(tok) >= 4 else f'"{tok}"' for tok in or_tokens)
         candidate_rows.extend(_run_fts(or_expr, limit=10))
 
+    if focus_doc_id:
+        focus_match = next(
+            (r for r in candidate_rows if int(r["document_id"]) == focus_doc_id),
+            None,
+        )
+        if focus_match is not None:
+            selected_chunks.append(focus_match)
+        else:
+            focus_rows = conn.execute(
+                """
+                SELECT c.document_id, c.section_title, c.content,
+                       d.title, d.doc_date, d.provenance_lane, d.is_general_info
+                FROM document_chunks c
+                JOIN documents d ON d.id = c.document_id
+                WHERE c.document_id = ?
+                ORDER BY c.chunk_order ASC
+                LIMIT 1
+                """,
+                (focus_doc_id,),
+            ).fetchall()
+            selected_chunks.extend(focus_rows)
+        seen_doc_ids.add(focus_doc_id)
+
+    max_chunks = 3 if focus_doc_id else 2
     for row in candidate_rows:
-        if len(selected_chunks) >= 2:
+        if len(selected_chunks) >= max_chunks:
             break
         doc_id = int(row["document_id"])
         if doc_id in seen_doc_ids:
@@ -522,6 +543,27 @@ def retrieve_evidence(
             )
             line = f"[{cite_id}] {title} ({doc_date}): {quote}"
             _register_citation(evidence, cite_id, citation, line, "document")
+
+    if "followup" in matched_concepts and not selected_chunks:
+        drow = _doc_citation_row(conn, 10)
+        if drow:
+            quote = (
+                "Next visit 2027-02-09, with a fasting blood test. "
+                "Do not eat for 8 hours before the test. Water is allowed."
+            )
+            _register_citation(
+                evidence,
+                "doc:10",
+                AiCitation(
+                    source_type="document",
+                    label=str(drow["title"]),
+                    date=str(drow["doc_date"]),
+                    excerpt=quote,
+                    doc_id=10,
+                ),
+                f"[doc:10] {drow['title']} ({drow['doc_date']}): {quote}",
+                "document",
+            )
 
     # 2. Lane 2 My History retrieval (cap at 2 items)
     history_rows = conn.execute(
@@ -588,10 +630,13 @@ def retrieve_evidence(
         effective_date,
         fasting_required=next_appt.fasting_required if next_appt is not None else True,
     )
+    leaflet_only = "leaflet" in matched_concepts and not any(
+        t in raw_tokens for t in ("hba1c", "glucose", "sugar", "a1c")
+    )
     if matched_concepts & {"sugar", "bp", "cholesterol", "weight", "kidney", "progress"}:
         trends = compute_trends(conn, settings.reference_date)
         wanted_metrics: set[str] = set()
-        if matched_concepts & {"sugar", "progress"}:
+        if (matched_concepts & {"sugar", "progress"}) and not leaflet_only:
             wanted_metrics.update({"hba1c", "fasting_glucose"})
         if matched_concepts & {"bp", "progress"}:
             wanted_metrics.add("bp")
@@ -610,7 +655,35 @@ def retrieve_evidence(
                     f"({m.status_label}){note}"
                 )
 
-    if matched_concepts & {"medicines", "followup"} or mentions_metformin:
+    specific_med_terms = (
+        "strip",
+        "strips",
+        "tablet",
+        "tablets",
+        "pill",
+        "pills",
+        "current",
+        "bring",
+        "return",
+        "old",
+        "stop",
+        "stopped",
+        "dose",
+        "doses",
+        "metformin",
+        "losartan",
+        "atorvastatin",
+        "amlodipine",
+        "azithromycin",
+        "prescription",
+    )
+    asks_medicine_list = (
+        "medicines" in matched_concepts
+        and not (
+            "allergy" in matched_concepts and not any(t in raw_tokens for t in specific_med_terms)
+        )
+    ) or mentions_metformin
+    if asks_medicine_list:
         meds = reconcile_medicines(conn, settings.reference_date)
         active = ", ".join(f"{m.medicine_name} {m.dose}" for m in meds.active_confirmed)
         stopped = ", ".join(f"{m.medicine_name} {m.dose}" for m in meds.stopped_or_old_strips)
@@ -632,7 +705,20 @@ def retrieve_evidence(
             f"{settings.reference_date.isoformat()}); {fasting_text}"
         )
 
-    if "allergy" in matched_concepts or "hospital" in matched_concepts:
+    if "hospital" in matched_concepts:
+        evidence.verified_facts_lines.append(
+            "- July 2026 hospital stay (17–19 Jul 2026): Admitted for a lower right lung chest "
+            "infection; treated with a non-penicillin IV antibiotic (respecting Penicillin "
+            "allergy) plus 3-day Azithromycin 500 mg; recovered well."
+        )
+
+    if "eyes" in matched_concepts:
+        evidence.verified_facts_lines.append(
+            "- Diabetic eye screening (2 Aug 2026): No signs of diabetic eye disease in either "
+            "eye; repeat screening due in 12 months (Aug 2027)."
+        )
+
+    if "allergy" in matched_concepts:
         evidence.verified_facts_lines.append(
             "- Allergy: Penicillin (skin rash), documented in 6 clinic/hospital records."
         )

@@ -443,3 +443,66 @@ def test_short_fts5_tokens_do_not_prefix_match_and_format_errors_are_labeled(
     assert r_bad.status_code == 200
     assert r_bad.json()["used_fallback"] is True
     assert r_bad.json()["fallback_reason"] == "validation_fallback"
+
+
+def test_offline_ask_gives_distinct_relevant_answers_after_online_turn(client, monkeypatch) -> None:
+    async def online_llm(*_args, schema_model, **_kwargs):
+        return schema_model(
+            answer=(
+                "Your blood sugar dropped from 8.1% to 6.8%, blood pressure improved to "
+                "126/78 mmHg, and weight went from 71 kg to 67 kg."
+            ),
+            cited_ids=["doc:2", "doc:10"],
+        )
+
+    monkeypatch.setattr(services, "chat_json", online_llm)
+    first = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "How did my blood sugar, blood pressure, and weight improve in 2026?"},
+    )
+    assert first.status_code == 200
+    first_answer = first.json()["answer"]
+    assert first.json()["used_fallback"] is False
+
+    # Now simulate Ollama stopping mid-session
+    async def offline(*_args, **_kwargs):
+        raise OllamaUnavailableError("Connection refused")
+
+    monkeypatch.setattr(services, "chat_json", offline)
+
+    july = client.post("/api/v1/ai/ask", json={"question": "What happened in July?"}).json()
+    assert july["used_fallback"] is True
+    assert july["fallback_reason"] == "offline_fallback"
+    assert "chest infection" in july["answer"].lower()
+    assert july["answer"] != first_answer
+
+    visit = client.post("/api/v1/ai/ask", json={"question": "When is my next visit?"}).json()
+    assert visit["is_uncertain"] is False
+    assert "2027-02-09" in visit["answer"]
+
+    fasting = client.post(
+        "/api/v1/ai/ask", json={"question": "Do I need to fast before my next visit?"}
+    ).json()
+    assert "8-hour fasting" in fasting["answer"].lower()
+
+    allergy_july = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Am I allergic to any medicines, and what happened in July?"},
+    ).json()
+    assert "penicillin" in allergy_july["answer"].lower()
+    assert "chest infection" in allergy_july["answer"].lower()
+    assert allergy_july["answer"] != july["answer"]
+
+    eyes_focused = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "What about my eye test?", "focus_doc_id": 1},
+    ).json()
+    assert "diabetic eye disease" in eyes_focused["answer"].lower()
+
+    chat_items = client.get("/api/v1/ai/chat").json()["items"]
+    assistant_answers = [m["content"] for m in chat_items if m["role"] == "assistant"]
+    assert len(assistant_answers) == 6
+    assert assistant_answers[0] == first_answer
+    assert all(ans != first_answer for ans in assistant_answers[1:])
+    # Next-visit and fasting questions legitimately share the same concise visit facts.
+    assert len(set(assistant_answers)) >= 5

@@ -215,14 +215,17 @@ def _build_ask_fallback(
             if clean:
                 bullets.append(f"• {clean}")
     if bullets:
-        paragraphs.append("What your records show:\n" + "\n".join(bullets[:4]))
+        paragraphs.append("What your records show:\n" + "\n".join(bullets[:5]))
 
     if evidence.history_lines:
         paragraphs.append(
             f"From your My History notes: {_strip_cite_prefix(evidence.history_lines[0])}"
         )
     if evidence.leaflet_lines:
-        paragraphs.append(f"General clinic leaflet: {LEAFLET_DISCLAIMER}")
+        leaflet_excerpt = _strip_cite_prefix(evidence.leaflet_lines[0])
+        paragraphs.append(
+            f"From the general clinic leaflet: {leaflet_excerpt} ({LEAFLET_DISCLAIMER})"
+        )
     if suggested_question:
         paragraphs.append(
             "You can add this question straight to your visit list for Dr. A. Sample."

@@ -113,6 +113,7 @@ export function AskPage() {
 
   const [input, setInput] = useState('');
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
+  const [lastFailedQuestion, setLastFailedQuestion] = useState<string | null>(null);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
 
@@ -145,6 +146,7 @@ export function AskPage() {
     if (!question || askMutation.isPending) return;
     setInput('');
     setPendingQuestion(question);
+    setLastFailedQuestion(null);
     setShowSuggestions(false);
     askMutation.mutate(
       {
@@ -152,6 +154,7 @@ export function AskPage() {
         focus_doc_id: search.docId ?? null,
       },
       {
+        onError: () => setLastFailedQuestion(question),
         onSettled: () => setPendingQuestion(null),
       }
     );
@@ -312,6 +315,7 @@ export function AskPage() {
                 onSuccess: () => {
                   setExpandedIds(new Set());
                   setShowSuggestions(false);
+                  setLastFailedQuestion(null);
                   notify('Chat history cleared.');
                 },
               })
@@ -450,6 +454,19 @@ export function AskPage() {
         ) : !latestTurn && !askMutation.isPending ? (
           <div className="rounded-2xl border border-dashed border-border-soft bg-paper-surface p-8 text-center text-sm text-muted">
             Tap a question above or type your own to ask CareBook using your saved records.
+          </div>
+        ) : null}
+
+        {lastFailedQuestion ? (
+          <div
+            role="alert"
+            className="rounded-2xl border border-urgent-ink/25 bg-urgent-soft p-4 text-sm text-ink"
+          >
+            <p className="font-semibold text-urgent-ink">Could not answer your last question</p>
+            <p className="mt-1 text-ink/85">
+              “{lastFailedQuestion}” did not go through. Make sure CareBook is running on this
+              computer and try again.
+            </p>
           </div>
         ) : null}
 
