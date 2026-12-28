@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearch } from '@tanstack/react-router';
-import { Check, Plus, Send, ShieldCheck, WifiOff } from 'lucide-react';
+import { Check, Plus, Send, WifiOff } from 'lucide-react';
 import { getOllamaStatusLabel, isDecisionQuestion, type AskCareBookMessage } from '@/api/aiHooks';
 import { fetchJson } from '@/api/client';
 import {
@@ -71,12 +71,12 @@ export function AskPage() {
       let replyContent: string;
       if (decision) {
         replyContent =
-          'CareBook cannot decide which medicine or dose to take — only Dr. A. Sample can confirm that. Below are the matching excerpts found in your local records. Full plain-language synthesis via local Ollama (qwen2.5:3b) connects in Phase 3.';
+          'Only Dr. A. Sample can confirm which medicine or dose to take. Here are the matching notes from your records — you can add this question to your 9 February list.';
       } else if (citations.length === 0) {
         replyContent =
           'I couldn’t find information about that in your 10 medical documents. You can add it straight to your 9 February questions for Dr. A. Sample.';
       } else {
-        replyContent = `Phase 2 local record preview (FTS5): I found ${searchRes.total} matching document${searchRes.total === 1 ? '' : 's'}. In Phase 3, local Ollama (qwen2.5:3b) will stream a warm plain-language answer strictly from these excerpts and your My History entries.`;
+        replyContent = `Here ${searchRes.total === 1 ? 'is 1 matching note' : `are ${searchRes.total} matching notes`} from your records:`;
       }
 
       const metforminRule = conflictsQuery.data?.items.find(
@@ -106,7 +106,7 @@ export function AskPage() {
           id: `e-${Date.now()}`,
           role: 'assistant',
           content:
-            'Could not search your local records right now. Check that the CareBook backend is running on 127.0.0.1:8000.',
+            'CareBook couldn’t reach your saved records just now. Please make sure the app is running on this computer and try again.',
           citations: [],
           mode: 'offline_fallback',
         },
@@ -153,23 +153,10 @@ export function AskPage() {
           </span>
         </div>
         <p className="max-w-2xl text-base text-muted">
-          Ask plain questions about your 10 medical documents or saved history. This panel is wired
-          to live FTS5 record search now, and ready to connect straight to local Ollama{' '}
-          <code>qwen2.5:3b</code> SSE streaming in Phase 3.
+          Ask a question about your visits, lab results, medicines, or saved notes. Every answer
+          shows which record it came from.
         </p>
       </header>
-
-      <div className="rounded-2xl border border-teal-brand/20 bg-mint-tint p-4 text-sm text-ink">
-        <p className="flex items-center gap-2 font-semibold text-teal-brand">
-          <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-          Strict Two-Lane safety guardrails
-        </p>
-        <p className="mt-1 text-ink/85">
-          Every answer cites its exact source (<strong>Clinic Record</strong>,{' '}
-          <strong>General Clinic Leaflet</strong>, or <strong>My History</strong>), never chooses
-          a dose, and routes missing or clinical-decision questions straight to your 9 February list.
-        </p>
-      </div>
 
       {focusDocQuery.data ? (
         <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border-soft bg-paper-surface px-4 py-3 text-sm">
@@ -206,7 +193,7 @@ export function AskPage() {
       <div className="space-y-4">
         {messages.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-border-soft bg-paper-surface p-8 text-center text-sm text-muted">
-            Tap a question above or type your own below to preview grounded source matches.
+            Tap a question above or type your own below to look through your health records.
           </div>
         ) : (
           messages.map((msg) => (

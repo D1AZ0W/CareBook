@@ -117,7 +117,7 @@ export function DocumentDetailPage() {
               className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-border-soft bg-paper px-4 py-2 text-sm font-medium text-muted opacity-80"
             >
               <Sparkles className="h-4 w-4" aria-hidden="true" />
-              AI re-explain (Phase 3)
+              Explain in simpler words (coming soon)
             </button>
           </div>
         </div>

@@ -37,8 +37,8 @@ export function DocumentsPage() {
       <header className="space-y-2">
         <h1 className="text-3xl font-bold tracking-tight text-ink">Medical Documents</h1>
         <p className="max-w-2xl text-base text-muted">
-          All 10 PDFs from 2026, searchable by exact word (SQLite FTS5). Each document shows a
-          3-line plain summary first — open the original note whenever you want the exact wording.
+          All 10 of your 2026 health documents, searchable by any word. Each opens with a short
+          plain summary first — view the original note anytime.
         </p>
       </header>
 

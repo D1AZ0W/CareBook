@@ -39,8 +39,7 @@ export function StoryPage() {
       <div className="rounded-2xl border border-urgent-ink/25 bg-urgent-soft p-6 text-ink">
         <h1 className="text-xl font-semibold text-urgent-ink">Could not load your health story</h1>
         <p className="mt-2 text-sm text-ink/85">
-          Check that the local CareBook backend is running on <code>127.0.0.1:8000</code>, then
-          refresh this page.
+          Make sure CareBook is running on this computer, then refresh this page.
         </p>
       </div>
     );

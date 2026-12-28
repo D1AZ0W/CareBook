@@ -6,6 +6,8 @@ import {
   Archive,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Hospital,
   Pencil,
   Plus,
@@ -164,10 +166,19 @@ export function HistoryPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editLabel, setEditLabel] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const [checksCollapsed, setChecksCollapsed] = useState(false);
+  const [showAllChecks, setShowAllChecks] = useState(false);
 
+  const severityOrder = { urgent: 0, amber: 1, info: 2 } as const;
   const conflicts = conflictsQuery.data?.items ?? historyQuery.data?.conflicts.items ?? [];
   const docConflict = conflicts.find((c) => c.rule_code === 'DOC_METFORMIN_DOSE_CONFLICT');
-  const safetyConflicts = conflicts.filter((c) => c.category !== 'preventive');
+  const safetyConflicts = conflicts
+    .filter((c) => c.category !== 'preventive')
+    .sort((a, b) => severityOrder[a.severity] - severityOrder[b.severity]);
+  const urgentCount = safetyConflicts.filter((c) => c.severity === 'urgent').length;
+  const amberCount = safetyConflicts.filter((c) => c.severity === 'amber').length;
+  const displayedChecks = showAllChecks ? safetyConflicts : safetyConflicts.slice(0, 2);
+  const hiddenChecksCount = Math.max(0, safetyConflicts.length - displayedChecks.length);
 
   function setTab(tab: 'all' | 'medicines' | 'history') {
     navigate({ search: { tab }, replace: true });
@@ -306,60 +317,120 @@ export function HistoryPage() {
   const quickPresets = historyQuery.data?.quick_presets ?? [];
 
   return (
-    <div className="space-y-8">
-      <header className="space-y-3">
+    <div className="space-y-6">
+      <header className="space-y-2">
         <h1 className="text-3xl font-bold tracking-tight text-ink">Meds &amp; My History</h1>
         <p className="max-w-2xl text-base text-muted">
-          Clinic prescriptions stay strictly separate from your own notes. Whenever you add or
-          update an entry in <strong className="font-semibold text-history-ink">My History</strong>,
-          CareBook re-checks all 14 safety rules instantly.
+          Your clinic prescriptions stay separate from your own notes. Whenever you add or update
+          an entry in <strong className="font-semibold text-history-ink">My History</strong>,
+          CareBook checks it against your clinic records right away.
         </p>
-
-        {/* Segmented filter tabs */}
-        <div
-          role="tablist"
-          aria-label="View filter"
-          className="inline-flex rounded-2xl border border-border-soft bg-paper-surface p-1"
-        >
-          {(
-            [
-              ['all', 'Everything'],
-              ['medicines', 'Medicines & Strips'],
-              ['history', 'My History'],
-            ] as const
-          ).map(([key, text]) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === key}
-              onClick={() => setTab(key)}
-              className={`pressable min-h-11 rounded-xl px-4 py-2 text-sm font-semibold ${
-                activeTab === key
-                  ? 'bg-teal-brand text-white'
-                  : 'text-muted hover:text-ink'
-              }`}
-            >
-              {text}
-            </button>
-          ))}
-        </div>
       </header>
 
-      {/* Live Conflict Alerts */}
+      {/* Collapsible Shared Live Checks Block */}
       {safetyConflicts.length > 0 ? (
-        <section aria-labelledby="live-checks-heading" className="space-y-3">
-          <h2 id="live-checks-heading" className="flex items-center gap-2 text-xl font-semibold text-ink">
-            <AlertTriangle className="h-5 w-5 text-amber-notice" aria-hidden="true" />
-            Live checks against your 10 records ({safetyConflicts.length})
-          </h2>
-          <div className="space-y-3">
-            {safetyConflicts.map((c) => (
-              <ConflictCard key={c.rule_code} conflict={c} />
-            ))}
+        <section
+          aria-labelledby="live-checks-heading"
+          className="rounded-2xl border border-border-soft bg-paper-surface p-4 sm:p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2
+                id="live-checks-heading"
+                className="flex items-center gap-2 text-lg font-semibold text-ink sm:text-xl"
+              >
+                <AlertTriangle className="h-5 w-5 shrink-0 text-amber-notice" aria-hidden="true" />
+                Live checks against your 10 records ({safetyConflicts.length})
+              </h2>
+              {urgentCount > 0 ? (
+                <span className="tabular-nums rounded-full bg-urgent-ink px-2.5 py-0.5 text-xs font-semibold text-white">
+                  {urgentCount} urgent
+                </span>
+              ) : null}
+              {amberCount > 0 ? (
+                <span className="tabular-nums rounded-full bg-amber-soft px-2.5 py-0.5 text-xs font-semibold text-amber-ink">
+                  {amberCount} to check
+                </span>
+              ) : null}
+            </div>
+
+            <button
+              type="button"
+              aria-expanded={!checksCollapsed}
+              onClick={() => setChecksCollapsed((prev) => !prev)}
+              className="pressable inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border-soft bg-paper px-3 py-1.5 text-sm font-medium text-ink hover:bg-mint-tint"
+            >
+              {checksCollapsed ? (
+                <>
+                  Show checks
+                  <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+                </>
+              ) : (
+                <>
+                  Collapse
+                  <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+                </>
+              )}
+            </button>
           </div>
+
+          {!checksCollapsed ? (
+            <div className="mt-4 space-y-3">
+              {displayedChecks.map((c) => (
+                <ConflictCard key={c.rule_code} conflict={c} />
+              ))}
+
+              {safetyConflicts.length > 2 ? (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    aria-expanded={showAllChecks}
+                    onClick={() => setShowAllChecks((prev) => !prev)}
+                    className="pressable inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border-soft bg-paper px-3.5 py-1.5 text-sm font-medium text-teal-brand hover:border-teal-brand/40 hover:bg-mint-tint"
+                  >
+                    {showAllChecks
+                      ? 'Show fewer'
+                      : `Show all ${safetyConflicts.length} checks (${hiddenChecksCount} more)`}
+                    {showAllChecks ? (
+                      <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </section>
       ) : null}
+
+      {/* Segmented filter tabs — directly above the content they switch */}
+      <div
+        role="tablist"
+        aria-label="View filter"
+        className="inline-flex max-w-full rounded-2xl border border-border-soft bg-paper-surface p-1"
+      >
+        {(
+          [
+            ['all', 'Everything'],
+            ['medicines', 'Medicines & Strips'],
+            ['history', 'My History'],
+          ] as const
+        ).map(([key, text]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === key}
+            onClick={() => setTab(key)}
+            className={`pressable min-h-11 rounded-xl px-3.5 py-2 text-sm font-semibold sm:px-4 ${
+              activeTab === key ? 'bg-teal-brand text-white' : 'text-muted hover:text-ink'
+            }`}
+          >
+            {text}
+          </button>
+        ))}
+      </div>
 
       {/* Medicine Strip Organizer */}
       {(activeTab === 'all' || activeTab === 'medicines') && meds ? (
@@ -470,14 +541,14 @@ export function HistoryPage() {
             </div>
             <p className="mt-1 text-sm text-muted">
               Your own list of strips at home, symptoms, allergies, home BP readings, and daily
-              habits. Editing here never alters your clinic PDFs.
+              habits. Editing here never changes your original clinic records.
             </p>
           </div>
 
-          {/* 1-tap quick chips for fast mobile entry & evaluator testing */}
+          {/* 1-tap quick chips for fast mobile entry */}
           {quickPresets.length > 0 ? (
             <div className="space-y-2">
-              <p className="text-sm font-medium text-ink">Quick add (test live safety checks)</p>
+              <p className="text-sm font-medium text-ink">Quick add</p>
               <div className="chip-rail pb-1">
                 {quickPresets.map((preset) => (
                   <button

@@ -217,9 +217,8 @@ export function AppShell({ children }: { children: ReactNode }) {
               Reset My History demo data?
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-muted">
-              This restores Maya’s editable Lane 2 entries, checklist, and doctor questions back
-              to the 28 Dec 2026 starting state (including the Metformin 500 mg strip). Your 10
-              immutable clinic documents stay untouched.
+              This restores your My History notes, checklist, and 9 February questions back to the
+              28 Dec 2026 starting state. Your 10 clinic records stay untouched.
             </p>
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button

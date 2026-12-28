@@ -86,8 +86,8 @@ export function OriginalNoteDrawer({ docId, onClose }: OriginalNoteDrawerProps) 
             </div>
           ) : detailQuery.isError ? (
             <p className="rounded-xl border border-urgent-ink/25 bg-urgent-soft p-4 text-sm text-urgent-ink">
-              Could not load this document right now. Please check that the local CareBook backend
-              is running.
+              Could not load this document right now. Please make sure CareBook is running on this
+              computer and try again.
             </p>
           ) : doc ? (
             <>
@@ -111,7 +111,7 @@ export function OriginalNoteDrawer({ docId, onClose }: OriginalNoteDrawerProps) 
                     title={aiExplain.helperLabel}
                   >
                     <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                    AI re-explain (Phase 3 · local Ollama)
+                    Explain in simpler words (coming soon)
                   </button>
                   <Link
                     to="/ask"

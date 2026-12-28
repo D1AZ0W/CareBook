@@ -29,14 +29,14 @@ export interface DaughterUpdateRequest {
 }
 
 export function getOllamaStatusLabel(status?: OllamaStatus): string {
-  if (!status) return 'Checking local AI…';
+  if (!status) return 'Checking offline helper…';
   if (status.reachable && status.model_available) {
-    return `Local AI ready (${status.model})`;
+    return 'Private offline helper ready';
   }
   if (status.reachable && !status.model_available) {
-    return `Ollama online — model ${status.model} missing`;
+    return 'Offline helper needs setup';
   }
-  return 'Ollama offline — deterministic mode active';
+  return 'Working offline on this device';
 }
 
 export function isDecisionQuestion(question: string): boolean {
@@ -59,7 +59,7 @@ export function useDocumentAiExplainPlaceholder() {
   return {
     availableInPhase: 3,
     enabled: false,
-    helperLabel: 'Plain-language AI re-explain will connect to local Ollama in Phase 3.',
+    helperLabel: 'Plain-language explanation helper is coming soon.',
   };
 }
 
@@ -70,6 +70,6 @@ export function useDaughterUpdateAiPlaceholder() {
   return {
     availableInPhase: 3,
     enabled: false,
-    helperLabel: 'Your draft is generated from verified records now; Ollama tone polish arrives in Phase 3.',
+    helperLabel: 'Drafted from your records now. Extra message polishing is coming soon.',
   };
 }
