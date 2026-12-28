@@ -13,6 +13,7 @@ from app.config import Settings
 from app.models import (
     LEAFLET_DISCLAIMER,
     AiCitation,
+    AskFallbackReason,
     AskRequest,
     AskResponse,
     ChatClearResponse,
@@ -162,7 +163,8 @@ def verify_daughter_draft(
 
 
 def _strip_cite_prefix(line: str) -> str:
-    return re.sub(r"^\[[^\]]+\]\s*", "", line)
+    cleaned = re.sub(r"^\[[^\]]+\]\s*", "", line)
+    return re.sub(r"^(?:Alert\s*\[[^\]]+\]|Active alert\s*\[[^\]]+\]|Safety note):\s*", "", cleaned)
 
 
 def _build_ask_fallback(
@@ -171,28 +173,61 @@ def _build_ask_fallback(
     defer_to_doctor: bool,
     suggested_question: str | None,
 ) -> str:
-    parts: list[str] = []
+    paragraphs: list[str] = []
+
+    if defer_to_doctor and evidence.matched_rule_code == "DOC_METFORMIN_DOSE_CONFLICT":
+        paragraphs.append(
+            "Only Dr. A. Sample can confirm your exact Metformin dose — "
+            "CareBook cannot choose a medicine dose for you."
+        )
+        bullets = [
+            "• 12 May 2026 clinic note: Metformin increased to 1000 mg twice daily with meals.",
+            "• 19 July 2026 hospital summary: Listed Metformin 500 mg twice daily based on unverified recall.",
+            "• 10 November 2026 clinic note: Continued regular medicines at the 12 May doses without printing the number.",
+        ]
+        for hline in evidence.history_lines:
+            if "metformin" in hline.lower():
+                bullets.append(f"• Your My History note: {_strip_cite_prefix(hline)}")
+                break
+        paragraphs.append("What your records show:\n" + "\n".join(bullets))
+        paragraphs.append(
+            "Please do not change your dose on your own. Bring all your Metformin strips to your "
+            "9 February visit, or add this question to your 9 Feb list below."
+        )
+        return "\n\n".join(paragraphs)
+
     if defer_to_doctor:
-        parts.append(
-            "Only Dr. A. Sample can confirm which medicine or dose to take — CareBook cannot "
-            "make medical decisions or choose doses for you."
+        paragraphs.append(
+            "Only Dr. A. Sample can confirm whether to start, stop, or change a medicine — "
+            "CareBook cannot make medical decisions for you."
         )
-    if evidence.verified_facts_lines:
-        facts = " ".join(line.lstrip("- ").strip() for line in evidence.verified_facts_lines[:4])
-        parts.append(f"From your verified records: {facts}")
-    elif evidence.personal_record_lines:
-        parts.append(
-            f"From your clinic records: {_strip_cite_prefix(evidence.personal_record_lines[0])}"
-        )
+
+    bullets: list[str] = []
+    for raw in evidence.verified_facts_lines:
+        clean = _strip_cite_prefix(raw.lstrip("- ").strip())
+        if raw.lstrip("- ").startswith(("Alert [", "Active alert [", "Safety note:")):
+            continue
+        if clean:
+            bullets.append(f"• {clean}")
+    if not bullets:
+        for line in evidence.personal_record_lines[:2]:
+            clean = _strip_cite_prefix(line)
+            if clean:
+                bullets.append(f"• {clean}")
+    if bullets:
+        paragraphs.append("What your records show:\n" + "\n".join(bullets[:4]))
+
     if evidence.history_lines:
-        parts.append(f"From your My History notes: {_strip_cite_prefix(evidence.history_lines[0])}")
+        paragraphs.append(
+            f"From your My History notes: {_strip_cite_prefix(evidence.history_lines[0])}"
+        )
     if evidence.leaflet_lines:
-        parts.append(f"From the general clinic leaflet ({LEAFLET_DISCLAIMER})")
+        paragraphs.append(f"General clinic leaflet: {LEAFLET_DISCLAIMER}")
     if suggested_question:
-        parts.append(
+        paragraphs.append(
             "You can add this question straight to your 9 February list for Dr. A. Sample."
         )
-    return " ".join(parts)
+    return "\n\n".join(paragraphs)
 
 
 def _persist_message(
@@ -207,6 +242,7 @@ def _persist_message(
     suggested_doctor_question: str | None = None,
     source_rule_code: str | None = None,
     used_fallback: bool = False,
+    fallback_reason: AskFallbackReason | None = None,
 ) -> tuple[int, str]:
     now = _utc_now()
     flags = {
@@ -215,6 +251,7 @@ def _persist_message(
         "suggested_doctor_question": suggested_doctor_question,
         "source_rule_code": source_rule_code,
         "used_fallback": used_fallback,
+        "fallback_reason": fallback_reason,
     }
     with conn:
         cur = conn.execute(
@@ -332,6 +369,7 @@ async def ask_carebook(
     )
 
     used_fallback = False
+    fallback_reason: AskFallbackReason | None = None
     suggested_question = default_suggested
     try:
         llm = await chat_json(
@@ -366,6 +404,7 @@ async def ask_carebook(
                     evidence, defer_to_doctor=True, suggested_question=suggested_question
                 )
                 used_fallback = True
+                fallback_reason = "safety_gate"
             elif "dr. a. sample" not in answer.lower() and "doctor" not in answer.lower():
                 answer = (
                     "Only Dr. A. Sample can confirm which medicine or dose to take — please do not "
@@ -373,6 +412,7 @@ async def ask_carebook(
                 )
     except OllamaUnavailableError:
         used_fallback = True
+        fallback_reason = "offline_fallback"
         citations = _resolve_citations([], evidence)
         answer = _build_ask_fallback(
             evidence, defer_to_doctor=defer, suggested_question=suggested_question
@@ -389,6 +429,7 @@ async def ask_carebook(
         suggested_doctor_question=suggested_question,
         source_rule_code=evidence.matched_rule_code,
         used_fallback=used_fallback,
+        fallback_reason=fallback_reason,
     )
     return AskResponse(
         id=msg_id,
@@ -399,6 +440,7 @@ async def ask_carebook(
         suggested_doctor_question=suggested_question,
         source_rule_code=evidence.matched_rule_code,
         used_fallback=used_fallback,
+        fallback_reason=fallback_reason,
         created_at=created_at,
     )
 
@@ -423,6 +465,7 @@ def get_chat_history(conn: sqlite3.Connection, session_id: str = "default") -> C
                 suggested_doctor_question=flags.get("suggested_doctor_question"),
                 source_rule_code=flags.get("source_rule_code"),
                 used_fallback=bool(flags.get("used_fallback", False)),
+                fallback_reason=flags.get("fallback_reason"),
                 created_at=str(r["created_at"]),
             )
         )

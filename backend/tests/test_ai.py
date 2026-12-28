@@ -142,7 +142,10 @@ def test_ask_clinical_decision_defers_and_blocks_unsafe_llm_dosing(client, monke
     d_unsafe = r_unsafe.json()
     assert d_unsafe["defer_to_doctor"] is True
     assert d_unsafe["used_fallback"] is True
+    assert d_unsafe["fallback_reason"] == "safety_gate"
     assert "you should take" not in d_unsafe["answer"].lower()
+    assert "alert [" not in d_unsafe["answer"].lower()
+    assert "\n• " in d_unsafe["answer"]
     assert "dr. a. sample" in d_unsafe["answer"].lower()
     assert d_unsafe["source_rule_code"] == "DOC_METFORMIN_DOSE_CONFLICT"
     assert d_unsafe["suggested_doctor_question"]
@@ -172,6 +175,7 @@ def test_ask_clinical_decision_defers_and_blocks_unsafe_llm_dosing(client, monke
     d_safe = r_safe.json()
     assert d_safe["defer_to_doctor"] is True
     assert d_safe["used_fallback"] is False
+    assert d_safe["fallback_reason"] is None
     assert d_safe["source_rule_code"] == "DOC_METFORMIN_DOSE_CONFLICT"
 
 
@@ -307,6 +311,8 @@ def test_graceful_fallback_when_ollama_unreachable(client, monkeypatch) -> None:
     )
     assert ask_r.status_code == 200
     assert ask_r.json()["used_fallback"] is True
+    assert ask_r.json()["fallback_reason"] == "offline_fallback"
+    assert "alert [" not in ask_r.json()["answer"].lower()
     assert "6.8" in ask_r.json()["answer"]
 
     exp_r = client.post("/api/v1/ai/explain-document/10")

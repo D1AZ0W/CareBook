@@ -636,7 +636,7 @@ def retrieve_evidence(
         ):
             evidence.matched_rule_code = alert.rule_code
             evidence.matched_suggested_question = alert.suggested_question
-            evidence.verified_facts_lines.append(f"- Alert [{alert.severity}]: {alert.title}")
+            evidence.verified_facts_lines.append(f"- Safety note: {alert.title}")
         elif alert.category == "doc_vs_history" and (
             any(tok in alert.title.lower() for tok in content_tokens if len(tok) >= 4)
             or (
@@ -647,9 +647,7 @@ def retrieve_evidence(
             if not evidence.matched_rule_code:
                 evidence.matched_rule_code = alert.rule_code
                 evidence.matched_suggested_question = alert.suggested_question
-            evidence.verified_facts_lines.append(
-                f"- Active alert [{alert.severity}]: {alert.title}"
-            )
+            evidence.verified_facts_lines.append(f"- Safety note: {alert.title}")
 
     evidence.has_evidence = bool(
         evidence.personal_record_lines or evidence.leaflet_lines or evidence.history_lines

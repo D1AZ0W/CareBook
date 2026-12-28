@@ -417,6 +417,7 @@ class DemoResetResponse(BaseModel):
 
 
 AiSourceType = Literal["document", "leaflet", "my_history"]
+AskFallbackReason = Literal["safety_gate", "offline_fallback"]
 DaughterTopic = Literal[
     "overall_progress",
     "lifestyle_wins",
@@ -451,6 +452,7 @@ class AskResponse(BaseModel):
     suggested_doctor_question: str | None = None
     source_rule_code: str | None = None
     used_fallback: bool
+    fallback_reason: AskFallbackReason | None = None
     created_at: str
 
 
@@ -464,6 +466,7 @@ class ChatMessageOut(BaseModel):
     suggested_doctor_question: str | None = None
     source_rule_code: str | None = None
     used_fallback: bool = False
+    fallback_reason: AskFallbackReason | None = None
     created_at: str
 
 

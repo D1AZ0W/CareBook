@@ -404,6 +404,7 @@ export interface DemoResetResponse {
 }
 
 export type AiSourceType = 'document' | 'leaflet' | 'my_history';
+export type AskFallbackReason = 'safety_gate' | 'offline_fallback';
 export type DaughterTopic =
   | 'overall_progress'
   | 'lifestyle_wins'
@@ -436,6 +437,7 @@ export interface AskResponse {
   suggested_doctor_question: string | null;
   source_rule_code: string | null;
   used_fallback: boolean;
+  fallback_reason?: AskFallbackReason | null;
   created_at: string;
 }
 
@@ -449,6 +451,7 @@ export interface ChatMessageOut {
   suggested_doctor_question: string | null;
   source_rule_code: string | null;
   used_fallback: boolean;
+  fallback_reason?: AskFallbackReason | null;
   created_at: string;
 }
 

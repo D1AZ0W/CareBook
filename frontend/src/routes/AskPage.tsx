@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Loader2,
   Plus,
   Send,
@@ -24,6 +26,7 @@ import {
 import type { ChatMessageOut } from '@/api/types';
 import { useToast } from '@/components/layout/ToastContext';
 import { ProvenanceBadge } from '@/components/provenance/ProvenanceBadge';
+import { formatChatTimestamp } from '@/lib/format';
 
 const STARTER_QUESTIONS = [
   'Should I take 500 mg or 1000 mg of Metformin tonight?',
@@ -31,6 +34,60 @@ const STARTER_QUESTIONS = [
   'Which medicine strips should I bring to my 9 Feb visit?',
   'Am I allergic to any medicines, and what happened in July?',
 ];
+
+interface QATurn {
+  id: number;
+  question: string;
+  askedAt: string;
+  answer: ChatMessageOut | null;
+}
+
+function pairMessagesToTurns(messages: ChatMessageOut[]): QATurn[] {
+  const turns: QATurn[] = [];
+  for (const msg of messages) {
+    if (msg.role === 'user') {
+      turns.push({
+        id: msg.id,
+        question: msg.content,
+        askedAt: msg.created_at,
+        answer: null,
+      });
+    } else if (turns.length > 0 && turns[turns.length - 1].answer === null) {
+      turns[turns.length - 1].answer = msg;
+    } else {
+      turns.push({
+        id: msg.id,
+        question: 'Earlier note',
+        askedAt: msg.created_at,
+        answer: msg,
+      });
+    }
+  }
+  return turns.reverse();
+}
+
+function getModeBadge(answer: ChatMessageOut, ollamaReady: boolean) {
+  if (answer.is_uncertain) return null;
+  if (
+    answer.fallback_reason === 'safety_gate' ||
+    (!answer.fallback_reason && answer.used_fallback && answer.defer_to_doctor && ollamaReady)
+  ) {
+    return {
+      label: 'Safety check · Verified records',
+      className: 'bg-mint-tint text-teal-brand',
+    };
+  }
+  if (answer.used_fallback) {
+    return {
+      label: 'Offline fallback',
+      className: 'bg-paper text-muted',
+    };
+  }
+  return {
+    label: 'Local AI · grounded',
+    className: 'bg-mint-tint text-teal-brand',
+  };
+}
 
 export function AskPage() {
   const navigate = useNavigate({ from: '/ask' });
@@ -48,9 +105,23 @@ export function AskPage() {
   const { notify } = useToast();
 
   const [input, setInput] = useState('');
+  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
 
   const ollamaReady = isOllamaReady(healthQuery.data?.ollama);
   const messages = chatQuery.data?.items ?? [];
+  const turns = useMemo(() => pairMessagesToTurns(messages), [messages]);
+  const latestTurn = turns[0] ?? null;
+  const earlierTurns = turns.slice(1);
+
+  const askedQuestions = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of turns) {
+      set.add(t.question.trim().toLowerCase());
+    }
+    return set;
+  }, [turns]);
 
   const savedQuestionKeys = useMemo(() => {
     const ruleCodes = new Set<string>();
@@ -66,10 +137,17 @@ export function AskPage() {
     const question = raw.trim();
     if (!question || askMutation.isPending) return;
     setInput('');
-    askMutation.mutate({
-      question,
-      focus_doc_id: search.docId ?? null,
-    });
+    setPendingQuestion(question);
+    setShowSuggestions(false);
+    askMutation.mutate(
+      {
+        question,
+        focus_doc_id: search.docId ?? null,
+      },
+      {
+        onSettled: () => setPendingQuestion(null),
+      }
+    );
   }
 
   function handleSubmit(e: FormEvent) {
@@ -104,8 +182,95 @@ export function AskPage() {
     return savedQuestionKeys.texts.has(msg.suggested_doctor_question.trim().toLowerCase());
   }
 
+  function toggleEarlierTurn(id: number) {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function renderAnswerBody(answer: ChatMessageOut) {
+    const added = isAlreadyInQuestions(answer);
+    const modeBadge = getModeBadge(answer, ollamaReady);
+
+    return (
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {answer.defer_to_doctor ? (
+            <span className="inline-flex rounded-full bg-amber-soft px-2.5 py-0.5 text-xs font-semibold text-amber-ink">
+              Decision deferred to Dr. A. Sample
+            </span>
+          ) : null}
+          {answer.is_uncertain ? (
+            <span className="inline-flex rounded-full bg-leaflet-soft px-2.5 py-0.5 text-xs font-semibold text-leaflet-ink">
+              Not found in your records
+            </span>
+          ) : null}
+          {modeBadge ? (
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${modeBadge.className}`}
+            >
+              {modeBadge.label}
+            </span>
+          ) : null}
+        </div>
+
+        <p className="whitespace-pre-line text-sm leading-relaxed text-ink sm:text-base">
+          {answer.content}
+        </p>
+
+        {answer.citations.length > 0 ? (
+          <div className="space-y-2">
+            {answer.citations.map((cite, idx) => (
+              <div
+                key={`${answer.id}-c-${idx}`}
+                className="rounded-xl border border-border-soft/80 bg-paper p-3"
+              >
+                <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                  <ProvenanceBadge
+                    lane={aiSourceToLane(cite.source_type)}
+                    docId={cite.doc_id}
+                    docTitle={cite.label}
+                    docDate={cite.date}
+                    labelOverride={cite.source_type === 'my_history' ? cite.label : undefined}
+                  />
+                </div>
+                <p className="text-sm leading-relaxed text-ink/90">“{cite.excerpt}”</p>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {answer.suggested_doctor_question ? (
+          <div className="pt-0.5">
+            {added ? (
+              <span className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-teal-brand/20 bg-mint-tint px-3.5 py-1.5 text-sm font-medium text-teal-brand">
+                <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+                In your 9 Feb questions
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleAddToPrep(answer)}
+                disabled={addQuestion.isPending}
+                className="pressable inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-teal-brand px-4 py-2 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-60"
+              >
+                <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                Add to 9 Feb questions
+              </button>
+            )}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  const chipsVisible = turns.length === 0 || showSuggestions;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -137,7 +302,11 @@ export function AskPage() {
             disabled={clearMutation.isPending}
             onClick={() =>
               clearMutation.mutate(undefined, {
-                onSuccess: () => notify('Chat history cleared.'),
+                onSuccess: () => {
+                  setExpandedIds(new Set());
+                  setShowSuggestions(false);
+                  notify('Chat history cleared.');
+                },
               })
             }
             className="pressable inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-border-soft bg-paper-surface px-3.5 py-2 text-sm font-medium text-muted hover:bg-urgent-soft hover:text-urgent-ink disabled:opacity-60"
@@ -169,26 +338,101 @@ export function AskPage() {
         </div>
       ) : null}
 
-      {/* 4 realistic starter chips */}
-      <div className="space-y-2">
-        <p className="text-sm font-medium text-ink">Try asking:</p>
-        <div className="flex flex-wrap gap-2">
-          {STARTER_QUESTIONS.map((q) => (
-            <button
-              key={q}
-              type="button"
-              onClick={() => submitQuestion(q)}
-              disabled={askMutation.isPending}
-              className="pressable min-h-11 rounded-full border border-teal-brand/25 bg-paper-surface px-4 py-2 text-left text-sm font-medium text-teal-brand hover:bg-mint-tint disabled:opacity-60"
-            >
-              {q}
-            </button>
-          ))}
-        </div>
+      {/* Sticky Ask input bar right under the subtitle */}
+      <div className="sticky top-[57px] z-20 -mx-1 rounded-2xl bg-paper/95 p-1 backdrop-blur-sm lg:top-[61px]">
+        <form
+          onSubmit={handleSubmit}
+          className="flex flex-col gap-2 rounded-2xl border border-border-soft bg-paper-surface p-3 shadow-sm sm:flex-row"
+        >
+          <label htmlFor="ask-input" className="sr-only">
+            Ask a question about your health records
+          </label>
+          <input
+            id="ask-input"
+            type="text"
+            enterKeyHint="send"
+            autoComplete="off"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Ask about a test, medicine strip, allergy, or note…"
+            className="min-h-12 flex-1 rounded-xl border border-border-soft bg-paper px-4 py-2 text-ink placeholder:text-muted"
+          />
+          <button
+            type="submit"
+            disabled={askMutation.isPending || !input.trim()}
+            className="pressable inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-teal-brand px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-50"
+          >
+            <Send className="h-4 w-4" aria-hidden="true" />
+            {askMutation.isPending ? 'Thinking…' : 'Ask CareBook'}
+          </button>
+        </form>
       </div>
 
-      {/* Conversation thread */}
+      {/* Compact suggestion chips directly under input bar */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          {turns.length === 0 ? (
+            <p className="text-sm font-medium text-ink">Try asking:</p>
+          ) : (
+            <button
+              type="button"
+              aria-expanded={showSuggestions}
+              onClick={() => setShowSuggestions((prev) => !prev)}
+              className="pressable inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 py-1 text-sm font-medium text-teal-brand hover:bg-mint-tint"
+            >
+              <span>{showSuggestions ? 'Hide suggestions' : 'Try another question'}</span>
+              {showSuggestions ? (
+                <ChevronUp className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+          )}
+        </div>
+
+        {chipsVisible ? (
+          <div className="flex flex-wrap gap-2">
+            {STARTER_QUESTIONS.map((q) => {
+              const alreadyAsked = askedQuestions.has(q.trim().toLowerCase());
+              return (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => submitQuestion(q)}
+                  disabled={askMutation.isPending}
+                  className={`pressable inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-left text-sm font-medium disabled:opacity-50 ${
+                    alreadyAsked
+                      ? 'border-border-soft bg-paper text-muted opacity-65 hover:opacity-100'
+                      : 'border-teal-brand/25 bg-paper-surface text-teal-brand hover:bg-mint-tint'
+                  }`}
+                >
+                  {alreadyAsked ? (
+                    <Check className="h-3.5 w-3.5 shrink-0 text-teal-brand" aria-hidden="true" />
+                  ) : null}
+                  <span>{q}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Newest-first Q&A cards */}
       <div className="space-y-4">
+        {askMutation.isPending && pendingQuestion ? (
+          <article
+            role="status"
+            className="space-y-3 rounded-2xl border border-teal-brand/25 bg-mint-tint p-4 sm:p-5"
+          >
+            <p className="text-xs font-medium text-teal-brand">You asked</p>
+            <p className="text-base font-semibold text-ink">{pendingQuestion}</p>
+            <div className="flex items-center gap-2.5 text-sm font-medium text-teal-brand">
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+              <span>Reading your records and checking safety notes…</span>
+            </div>
+          </article>
+        ) : null}
+
         {chatQuery.isLoading ? (
           <div className="h-28 animate-pulse rounded-2xl bg-border-soft/50" />
         ) : chatQuery.isError ? (
@@ -196,137 +440,102 @@ export function AskPage() {
             Could not load your saved chat messages. Make sure CareBook is running on this computer
             and refresh.
           </div>
-        ) : messages.length === 0 && !askMutation.isPending ? (
+        ) : !latestTurn && !askMutation.isPending ? (
           <div className="rounded-2xl border border-dashed border-border-soft bg-paper-surface p-8 text-center text-sm text-muted">
-            Tap a question above or type your own below to ask CareBook using your saved records.
-          </div>
-        ) : (
-          messages.map((msg) => {
-            const added = isAlreadyInQuestions(msg);
-            return (
-              <article
-                key={msg.id}
-                className={`rounded-2xl border p-4 sm:p-5 ${
-                  msg.role === 'user'
-                    ? 'ml-auto max-w-xl border-teal-brand/20 bg-teal-brand text-white'
-                    : 'border-border-soft bg-paper-surface text-ink'
-                }`}
-              >
-                {msg.role === 'assistant' ? (
-                  <div className="mb-2.5 flex flex-wrap items-center gap-2">
-                    {msg.defer_to_doctor ? (
-                      <span className="inline-flex rounded-full bg-amber-soft px-2.5 py-0.5 text-xs font-semibold text-amber-ink">
-                        Decision deferred to Dr. A. Sample
-                      </span>
-                    ) : null}
-                    {msg.is_uncertain ? (
-                      <span className="inline-flex rounded-full bg-leaflet-soft px-2.5 py-0.5 text-xs font-semibold text-leaflet-ink">
-                        Not found in your records
-                      </span>
-                    ) : null}
-                    {!msg.is_uncertain ? (
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                          msg.used_fallback
-                            ? 'bg-paper text-muted'
-                            : 'bg-mint-tint text-teal-brand'
-                        }`}
-                      >
-                        {msg.used_fallback ? 'Verified records (offline fallback)' : 'Local AI · grounded'}
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                <p className="text-sm leading-relaxed sm:text-base">{msg.content}</p>
-
-                {msg.citations.length > 0 ? (
-                  <div className="mt-3 space-y-2">
-                    {msg.citations.map((cite, idx) => (
-                      <div
-                        key={`${msg.id}-c-${idx}`}
-                        className="rounded-xl border border-border-soft/80 bg-paper p-3"
-                      >
-                        <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                          <ProvenanceBadge
-                            lane={aiSourceToLane(cite.source_type)}
-                            docId={cite.doc_id}
-                            docTitle={cite.label}
-                            docDate={cite.date}
-                            labelOverride={
-                              cite.source_type === 'my_history' ? cite.label : undefined
-                            }
-                          />
-                        </div>
-                        <p className="text-sm leading-relaxed text-ink/90">“{cite.excerpt}”</p>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-
-                {msg.role === 'assistant' && msg.suggested_doctor_question ? (
-                  <div className="mt-3.5">
-                    {added ? (
-                      <span className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-teal-brand/20 bg-mint-tint px-3.5 py-1.5 text-sm font-medium text-teal-brand">
-                        <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        In your 9 Feb questions
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleAddToPrep(msg)}
-                        disabled={addQuestion.isPending}
-                        className="pressable inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-teal-brand px-4 py-2 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-60"
-                      >
-                        <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        Add to 9 Feb questions
-                      </button>
-                    )}
-                  </div>
-                ) : null}
-              </article>
-            );
-          })
-        )}
-
-        {askMutation.isPending ? (
-          <div
-            role="status"
-            className="flex items-center gap-3 rounded-2xl border border-teal-brand/20 bg-mint-tint p-4 text-sm font-medium text-teal-brand"
-          >
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
-            <span>Reading your records and checking safety notes…</span>
+            Tap a question above or type your own to ask CareBook using your saved records.
           </div>
         ) : null}
-      </div>
 
-      {/* Composer */}
-      <form
-        onSubmit={handleSubmit}
-        className="flex flex-col gap-2 rounded-2xl border border-border-soft bg-paper-surface p-3 sm:flex-row"
-      >
-        <label htmlFor="ask-input" className="sr-only">
-          Ask a question about your health records
-        </label>
-        <input
-          id="ask-input"
-          type="text"
-          enterKeyHint="send"
-          autoComplete="off"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask about a test, medicine strip, allergy, or note…"
-          className="min-h-12 flex-1 rounded-xl border border-border-soft bg-paper px-4 py-2 text-ink placeholder:text-muted"
-        />
-        <button
-          type="submit"
-          disabled={askMutation.isPending || !input.trim()}
-          className="pressable inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-teal-brand px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-50"
-        >
-          <Send className="h-4 w-4" aria-hidden="true" />
-          {askMutation.isPending ? 'Thinking…' : 'Ask CareBook'}
-        </button>
-      </form>
+        {latestTurn ? (
+          <article
+            key={latestTurn.id}
+            className="space-y-4 rounded-2xl border border-border-soft bg-paper-surface p-4 sm:p-5"
+          >
+            <div className="border-b border-border-soft/70 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                <span className="font-semibold text-teal-brand">Latest question</span>
+                <span className="tabular-nums">{formatChatTimestamp(latestTurn.askedAt)}</span>
+              </div>
+              <p className="mt-1 text-base font-semibold text-ink sm:text-lg">
+                {latestTurn.question}
+              </p>
+            </div>
+
+            {latestTurn.answer ? renderAnswerBody(latestTurn.answer) : null}
+          </article>
+        ) : null}
+
+        {earlierTurns.length > 0 ? (
+          <section aria-labelledby="earlier-questions-heading" className="space-y-2.5 pt-1">
+            <h2
+              id="earlier-questions-heading"
+              className="tabular-nums text-sm font-semibold text-muted"
+            >
+              Earlier questions ({earlierTurns.length})
+            </h2>
+            <ul className="divide-y divide-border-soft overflow-hidden rounded-2xl border border-border-soft bg-paper-surface">
+              {earlierTurns.map((turn) => {
+                const isExpanded = expandedIds.has(turn.id);
+                const modeBadge = turn.answer ? getModeBadge(turn.answer, ollamaReady) : null;
+                return (
+                  <li key={turn.id}>
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() => toggleEarlierTurn(turn.id)}
+                      className="pressable flex min-h-13 w-full items-center gap-3 px-4 py-3 text-left hover:bg-paper"
+                    >
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink sm:text-[15px]">
+                        {turn.question}
+                      </span>
+                      <span className="hidden shrink-0 items-center gap-2 sm:flex">
+                        {modeBadge ? (
+                          <span
+                            className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${modeBadge.className}`}
+                          >
+                            {modeBadge.label}
+                          </span>
+                        ) : turn.answer?.is_uncertain ? (
+                          <span className="whitespace-nowrap rounded-full bg-leaflet-soft px-2 py-0.5 text-[11px] font-medium text-leaflet-ink">
+                            Not found
+                          </span>
+                        ) : null}
+                        <span className="tabular-nums whitespace-nowrap text-xs text-muted">
+                          {formatChatTimestamp(turn.askedAt)}
+                        </span>
+                      </span>
+                      {isExpanded ? (
+                        <ChevronUp className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+                      )}
+                    </button>
+
+                    {isExpanded ? (
+                      <div className="space-y-3 border-t border-border-soft/70 bg-paper/45 px-4 py-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 sm:hidden">
+                          {modeBadge ? (
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${modeBadge.className}`}
+                            >
+                              {modeBadge.label}
+                            </span>
+                          ) : null}
+                          <span className="tabular-nums text-xs text-muted">
+                            {formatChatTimestamp(turn.askedAt)}
+                          </span>
+                        </div>
+                        <p className="text-sm font-semibold text-ink">{turn.question}</p>
+                        {turn.answer ? renderAnswerBody(turn.answer) : null}
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ) : null}
+      </div>
     </div>
   );
 }
