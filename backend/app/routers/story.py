@@ -24,25 +24,56 @@ def get_story(conn: DbDep, settings: SettingsDep) -> StoryResponse:
     allergy_rows = conn.execute(
         "SELECT document_id, allergen, reaction, source_quote FROM allergies ORDER BY document_id ASC"
     ).fetchall()
-    doc_ids = sorted({int(r["document_id"]) for r in allergy_rows})
-    reaction = next((str(r["reaction"]) for r in allergy_rows if r["reaction"]), "skin rash")
-    sample_quote = (
-        str(allergy_rows[0]["source_quote"]) if allergy_rows else "Penicillin (skin rash)."
-    )
+    grouped_allergies: dict[str, dict[str, object]] = {}
+    for row in allergy_rows:
+        allergen_name = str(row["allergen"]).strip()
+        key = allergen_name.lower()
+        if key not in grouped_allergies:
+            grouped_allergies[key] = {
+                "allergen": allergen_name,
+                "reaction": str(row["reaction"]).strip() if row["reaction"] else None,
+                "doc_ids": set(),
+                "sample_quote": str(row["source_quote"]),
+            }
+        entry = grouped_allergies[key]
+        entry["doc_ids"].add(int(row["document_id"]))
+        if not entry["reaction"] and row["reaction"]:
+            entry["reaction"] = str(row["reaction"]).strip()
+
     allergy_summaries = [
         AllergySummaryOut(
-            allergen="Penicillin",
-            reaction=reaction,
-            documented_in_count=len(doc_ids),
-            doc_ids=doc_ids,
-            sample_quote=sample_quote,
+            allergen=str(entry["allergen"]),
+            reaction=entry["reaction"],
+            documented_in_count=len(entry["doc_ids"]),
+            doc_ids=sorted(entry["doc_ids"]),
+            sample_quote=str(entry["sample_quote"]),
         )
+        for entry in grouped_allergies.values()
+    ]
+    my_history_allergies = [
+        str(r["label"]).strip()
+        for r in conn.execute(
+            "SELECT label FROM patient_history_items "
+            "WHERE category = 'allergy' AND is_active = 1 ORDER BY id ASC"
+        ).fetchall()
     ]
 
     height_row = conn.execute(
         "SELECT value_num FROM clinical_observations WHERE metric_key = 'height_cm' LIMIT 1"
     ).fetchone()
     height_cm = round(float(height_row["value_num"])) if height_row else 156
+
+    if allergy_summaries:
+        primary_allergy = allergy_summaries[0]
+        allergy_banner = (
+            f"{primary_allergy.allergen} allergy ({primary_allergy.reaction})"
+            if primary_allergy.reaction
+            else f"{primary_allergy.allergen} allergy"
+        )
+        allergy_doc_count = primary_allergy.documented_in_count
+    else:
+        allergy_banner = "No clinic-recorded allergies"
+        allergy_doc_count = 0
 
     patient = PatientProfile(
         name="Maya Example",
@@ -51,8 +82,8 @@ def get_story(conn: DbDep, settings: SettingsDep) -> StoryResponse:
         patient_no="SV-0001",
         height_cm=height_cm,
         conditions=["Type 2 diabetes", "High blood pressure", "High cholesterol"],
-        allergy_banner=f"Penicillin allergy ({reaction})",
-        allergy_doc_count=len(doc_ids),
+        allergy_banner=allergy_banner,
+        allergy_doc_count=allergy_doc_count,
         family_history=["Mother: Type 2 diabetes", "Father: High blood pressure"],
     )
 
@@ -129,6 +160,7 @@ def get_story(conn: DbDep, settings: SettingsDep) -> StoryResponse:
         next_appointment=next_appt,
         patient=patient,
         allergies=allergy_summaries,
+        my_history_allergies=my_history_allergies,
         headline_metrics=headline_metrics,
         timeline=timeline,
         preventive_items=preventive_items,

@@ -445,6 +445,7 @@ class StoryResponse(BaseModel):
     next_appointment: AppointmentOut | None = None
     patient: PatientProfile
     allergies: list[AllergySummaryOut]
+    my_history_allergies: list[str] = Field(default_factory=list)
     headline_metrics: list[MetricTrajectory]
     timeline: list[TimelineEventOut]
     preventive_items: list[PreventiveItemOut]

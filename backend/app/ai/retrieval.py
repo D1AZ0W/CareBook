@@ -544,9 +544,10 @@ def retrieve_evidence(
             line = f"[{cite_id}] {title} ({doc_date}): {quote}"
             _register_citation(evidence, cite_id, citation, line, "document")
 
-    if "followup" in matched_concepts and not selected_chunks:
+    if "followup" in matched_concepts and 10 not in seen_doc_ids:
         drow = _doc_citation_row(conn, 10)
         if drow:
+            seen_doc_ids.add(10)
             quote = (
                 "Next visit 2027-02-09, with a fasting blood test. "
                 "Do not eat for 8 hours before the test. Water is allowed."
@@ -565,12 +566,41 @@ def retrieve_evidence(
                 "document",
             )
 
+    specific_med_terms = (
+        "strip",
+        "strips",
+        "tablet",
+        "tablets",
+        "pill",
+        "pills",
+        "current",
+        "bring",
+        "return",
+        "old",
+        "stop",
+        "stopped",
+        "dose",
+        "doses",
+        "metformin",
+        "losartan",
+        "atorvastatin",
+        "amlodipine",
+        "azithromycin",
+        "prescription",
+    )
+    asks_medicine_list = (
+        "medicines" in matched_concepts
+        and not (
+            "allergy" in matched_concepts and not any(t in raw_tokens for t in specific_med_terms)
+        )
+    ) or mentions_metformin
+
     # 2. Lane 2 My History retrieval (cap at 2 items)
     history_rows = conn.execute(
         "SELECT * FROM patient_history_items WHERE is_active = 1 ORDER BY id DESC"
     ).fetchall()
     desired_categories: set[str] = set()
-    if "medicines" in matched_concepts:
+    if asks_medicine_list:
         desired_categories.add("medicine")
     if "allergy" in matched_concepts:
         desired_categories.add("allergy")
@@ -655,34 +685,6 @@ def retrieve_evidence(
                     f"({m.status_label}){note}"
                 )
 
-    specific_med_terms = (
-        "strip",
-        "strips",
-        "tablet",
-        "tablets",
-        "pill",
-        "pills",
-        "current",
-        "bring",
-        "return",
-        "old",
-        "stop",
-        "stopped",
-        "dose",
-        "doses",
-        "metformin",
-        "losartan",
-        "atorvastatin",
-        "amlodipine",
-        "azithromycin",
-        "prescription",
-    )
-    asks_medicine_list = (
-        "medicines" in matched_concepts
-        and not (
-            "allergy" in matched_concepts and not any(t in raw_tokens for t in specific_med_terms)
-        )
-    ) or mentions_metformin
     if asks_medicine_list:
         meds = reconcile_medicines(conn, settings.reference_date)
         active = ", ".join(f"{m.medicine_name} {m.dose}" for m in meds.active_confirmed)

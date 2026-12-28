@@ -29,17 +29,7 @@ const storyRoute = createRoute({
   component: StoryPage,
 });
 
-export type HistoryFilterKey =
-  | 'all'
-  | 'strips'
-  | 'conditions'
-  | 'symptoms'
-  | 'allergies'
-  | 'bp'
-  | 'habits'
-  | 'family';
-
-const VALID_HISTORY_FILTERS = new Set<HistoryFilterKey>([
+const HISTORY_FILTERS = [
   'all',
   'strips',
   'conditions',
@@ -48,7 +38,11 @@ const VALID_HISTORY_FILTERS = new Set<HistoryFilterKey>([
   'bp',
   'habits',
   'family',
-]);
+] as const;
+
+export type HistoryFilterKey = (typeof HISTORY_FILTERS)[number];
+
+const VALID_HISTORY_FILTERS = new Set<string>(HISTORY_FILTERS);
 
 const historyRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -59,7 +53,7 @@ const historyRoute = createRoute({
   } => {
     const tab = search.tab === 'history' ? 'history' : 'medicines';
     const rawFilter = typeof search.filter === 'string' ? search.filter : '';
-    const filter = VALID_HISTORY_FILTERS.has(rawFilter as HistoryFilterKey)
+    const filter = VALID_HISTORY_FILTERS.has(rawFilter)
       ? (rawFilter as HistoryFilterKey)
       : undefined;
     return filter ? { tab, filter } : { tab };

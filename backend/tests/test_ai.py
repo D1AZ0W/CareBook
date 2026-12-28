@@ -484,6 +484,7 @@ def test_offline_ask_gives_distinct_relevant_answers_after_online_turn(client, m
         "/api/v1/ai/ask", json={"question": "Do I need to fast before my next visit?"}
     ).json()
     assert "8-hour fasting" in fasting["answer"].lower()
+    assert any(c["doc_id"] == 10 for c in fasting["citations"])
 
     allergy_july = client.post(
         "/api/v1/ai/ask",
@@ -492,6 +493,10 @@ def test_offline_ask_gives_distinct_relevant_answers_after_online_turn(client, m
     assert "penicillin" in allergy_july["answer"].lower()
     assert "chest infection" in allergy_july["answer"].lower()
     assert allergy_july["answer"] != july["answer"]
+    assert any(
+        c["source_type"] == "my_history" and "penicillin" in c["label"].lower()
+        for c in allergy_july["citations"]
+    )
 
     eyes_focused = client.post(
         "/api/v1/ai/ask",

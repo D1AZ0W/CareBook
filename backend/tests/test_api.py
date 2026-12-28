@@ -240,3 +240,40 @@ def test_appointment_backfill_invalid_date_and_non_fasting_copy(
     daughter = client.get("/api/v1/ai/daughter-update/latest").json()
     assert "28 Dec 2026 (today), no fasting needed" in daughter["draft_text"]
     assert "8-hour fasting" not in daughter["draft_text"]
+
+
+def test_story_allergies_are_dynamic_from_db(client, seeded_conn) -> None:
+    default_story = client.get("/api/v1/story").json()
+    assert len(default_story["allergies"]) == 1
+    assert default_story["allergies"][0]["allergen"] == "Penicillin"
+    assert default_story["allergies"][0]["documented_in_count"] == 6
+    assert default_story["my_history_allergies"] == ["Penicillin"]
+
+    with seeded_conn:
+        seeded_conn.execute(
+            """
+            INSERT INTO allergies (document_id, allergen, reaction, notes, source_quote)
+            VALUES (10, 'Sulfa', 'hives', '', 'Sulfa (hives)')
+            """
+        )
+        seeded_conn.execute(
+            """
+            INSERT INTO patient_history_items (
+                category, label, structured_json, notes, is_active,
+                recorded_date, created_at, updated_at
+            ) VALUES ('allergy', 'Peanuts', '{}', '', 1, '2026-12-28',
+                      '2026-12-28T00:00:00+00:00', '2026-12-28T00:00:00+00:00')
+            """
+        )
+
+    updated = client.get("/api/v1/story").json()
+    assert [a["allergen"] for a in updated["allergies"]] == ["Penicillin", "Sulfa"]
+    assert updated["allergies"][1]["reaction"] == "hives"
+    assert updated["my_history_allergies"] == ["Penicillin", "Peanuts"]
+
+    with seeded_conn:
+        seeded_conn.execute("DELETE FROM allergies")
+    empty = client.get("/api/v1/story").json()
+    assert empty["allergies"] == []
+    assert empty["patient"]["allergy_banner"] == "No clinic-recorded allergies"
+    assert empty["patient"]["allergy_doc_count"] == 0

@@ -414,6 +414,7 @@ export interface StoryResponse {
   next_appointment: AppointmentOut | null;
   patient: PatientProfile;
   allergies: AllergySummaryOut[];
+  my_history_allergies?: string[];
   headline_metrics: MetricTrajectory[];
   timeline: TimelineEventOut[];
   preventive_items: PreventiveItemOut[];

@@ -19,7 +19,6 @@ import { getOllamaStatusLabel, isOllamaReady } from '@/api/aiHooks';
 import {
   conflictsQueryOptions,
   healthQueryOptions,
-  historyQueryOptions,
   prepQueryOptions,
   storyQueryOptions,
   useResetDemoData,
@@ -36,11 +35,14 @@ const NAV_ITEMS = [
   { to: '/documents' as const, label: 'Documents', icon: FileText },
 ];
 
+function normalizeAllergyName(raw: string): string {
+  return raw.trim().replace(/\s+allergy$/i, '').trim();
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const healthQuery = useQuery(healthQueryOptions());
   const storyQuery = useQuery(storyQueryOptions());
-  const historyQuery = useQuery(historyQueryOptions());
   const conflictsQuery = useQuery(conflictsQueryOptions());
   const prepQuery = useQuery(prepQueryOptions());
   const resetDemo = useResetDemoData();
@@ -52,22 +54,27 @@ export function AppShell({ children }: { children: ReactNode }) {
   const ollamaLabel = getOllamaStatusLabel(healthQuery.data?.ollama);
 
   const recordAllergies = storyQuery.data?.allergies ?? [];
-  const activeHistoryAllergies = (historyQuery.data?.items ?? []).filter(
-    (item) => item.category === 'allergy' && item.is_active
+  const activeHistoryAllergies = storyQuery.data?.my_history_allergies ?? [];
+  const recordAllergyKeys = new Set(
+    recordAllergies.map((a) => normalizeAllergyName(a.allergen).toLowerCase())
   );
-  const recordAllergyKeys = new Set(recordAllergies.map((a) => a.allergen.trim().toLowerCase()));
   const extraHistoryAllergies = activeHistoryAllergies.filter(
-    (item) => !recordAllergyKeys.has(item.label.trim().toLowerCase())
+    (label) => !recordAllergyKeys.has(normalizeAllergyName(label).toLowerCase())
   );
   const primaryRecordAllergy = recordAllergies[0] ?? null;
   const hasAnyAllergy = Boolean(primaryRecordAllergy || activeHistoryAllergies.length > 0);
   const allergyLoading = storyQuery.isLoading && !hasAnyAllergy;
+  const allergyError = storyQuery.isError && !hasAnyAllergy;
 
   let allergyTitle = 'No recorded allergies';
   let allergySubtitle = 'Tap to review or add';
-  if (primaryRecordAllergy) {
+  if (allergyError) {
+    allergyTitle = 'Allergies unavailable';
+    allergySubtitle = 'Check connection and refresh';
+  } else if (primaryRecordAllergy) {
+    const primaryName = normalizeAllergyName(primaryRecordAllergy.allergen);
     const extraCount = recordAllergies.length - 1 + extraHistoryAllergies.length;
-    allergyTitle = `${primaryRecordAllergy.allergen} allergy${extraCount > 0 ? ` +${extraCount}` : ''}`;
+    allergyTitle = `${primaryName} allergy${extraCount > 0 ? ` +${extraCount}` : ''}`;
     const docWord = primaryRecordAllergy.documented_in_count === 1 ? 'record' : 'records';
     const reactionText = primaryRecordAllergy.reaction
       ? `${primaryRecordAllergy.reaction.charAt(0).toUpperCase()}${primaryRecordAllergy.reaction.slice(1)} · `
@@ -77,8 +84,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       allergySubtitle += ` · +${extraHistoryAllergies.length} in My History`;
     }
   } else if (activeHistoryAllergies.length > 0) {
+    const firstName = normalizeAllergyName(activeHistoryAllergies[0]);
     const extraCount = activeHistoryAllergies.length - 1;
-    allergyTitle = `${activeHistoryAllergies[0].label} allergy${extraCount > 0 ? ` +${extraCount}` : ''}`;
+    allergyTitle = `${firstName} allergy${extraCount > 0 ? ` +${extraCount}` : ''}`;
     allergySubtitle = 'In My History';
   }
   const safetyConflicts = (conflictsQuery.data?.items ?? []).filter(
@@ -193,17 +201,25 @@ export function AppShell({ children }: { children: ReactNode }) {
               className={`pressable group flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 ${
                 hasAnyAllergy
                   ? 'border-urgent-ink/20 bg-urgent-soft hover:border-urgent-ink/35'
-                  : 'border-border-soft bg-paper hover:border-teal-brand/35 hover:bg-mint-tint'
+                  : allergyError
+                    ? 'border-amber-notice/30 bg-amber-soft/50 hover:border-amber-notice/50'
+                    : 'border-border-soft bg-paper hover:border-teal-brand/35 hover:bg-mint-tint'
               }`}
             >
               <div className="min-w-0">
                 <p
                   className={`flex items-center gap-1.5 text-xs font-semibold ${
-                    hasAnyAllergy ? 'text-urgent-ink' : 'text-ink'
+                    hasAnyAllergy
+                      ? 'text-urgent-ink'
+                      : allergyError
+                        ? 'text-amber-ink'
+                        : 'text-ink'
                   }`}
                 >
                   {hasAnyAllergy ? (
                     <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  ) : allergyError ? (
+                    <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
                   ) : (
                     <ShieldCheck className="h-4 w-4 shrink-0 text-teal-brand" aria-hidden="true" />
                   )}
@@ -213,7 +229,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               </div>
               <ChevronRight
                 className={`h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5 ${
-                  hasAnyAllergy ? 'text-urgent-ink/70' : 'text-muted'
+                  hasAnyAllergy
+                    ? 'text-urgent-ink/70'
+                    : allergyError
+                      ? 'text-amber-ink/70'
+                      : 'text-muted'
                 }`}
                 aria-hidden="true"
               />
