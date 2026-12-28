@@ -1,0 +1,103 @@
+{
+  "skills": {
+    "fastapi": {
+      "commit": "5c97a0b147fbb15e502a0d4497371dc531a5b2b0",
+      "computedHash": "444555d7e48d591b31a658d8eab3037ca80653973de7b21c542e8eb6e8ca7aa5",
+      "skillPath": "fastapi/.agents/skills/fastapi/SKILL.md",
+      "source": "fastapi/fastapi",
+      "sourceType": "github"
+    },
+    "pdf": {
+      "commit": "719bc4d770751e89b8937629f83a2f87bcdef070",
+      "computedHash": "c9c58ce1e1c334d4beb50dfe97aee27aee1d074aed17b3aa1df03b8982028200",
+      "skillPath": "skills/pdf/SKILL.md",
+      "source": "anthropics/skills",
+      "sourceType": "github"
+    },
+    "pydantic": {
+      "commit": "4de843281f5c2799548c39162b248141db03d39d",
+      "computedHash": "434540e43897b5ad8db567d7a77bd71ec0522e10134aaa23941050ca7ff7e1e7",
+      "skillPath": "skills/pydantic/SKILL.md",
+      "source": "pydantic/skills",
+      "sourceType": "github"
+    },
+    "pytest-coverage": {
+      "commit": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+      "computedHash": "a36779af44e3eadd400df0aea3437e32282414e34f10890a88d129baf2b07542",
+      "skillPath": "skills/pytest-coverage/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "ruff": {
+      "commit": "5909ea5a409ca1c5cd089c5129fcd0c3467cf67f",
+      "computedHash": "7d86c254afb798e1d902439498829b1a4c954c7c0188d30251e33bf4abd1ffc6",
+      "skillPath": "plugins/astral/skills/ruff/SKILL.md",
+      "source": "astral-sh/agent-plugins",
+      "sourceType": "github"
+    },
+    "sqlite-best-practices": {
+      "commit": "0385ab90416b4ed6bb80bbfad69befc49114c29b",
+      "computedHash": "e13873b3fcd97a7d7eda37d5308f8aeffafa23ad3110f7011a61b4ffc5e8646a",
+      "skillPath": "SKILL.md",
+      "source": "erayack/sqlite-best-practices",
+      "sourceType": "github"
+    },
+    "tailwind-v4": {
+      "commit": "5a130a94fec98fa650a9766ab927ed3ea98a0006",
+      "computedHash": "2300db3643edbc5e5505d2db14a7d7c43530a625af722bcd71c3f995123c46e6",
+      "skillPath": "skills/tailwind-v4/SKILL.md",
+      "source": "existential-birds/beagle",
+      "sourceType": "github"
+    },
+    "tanstack-integration-best-practices": {
+      "commit": "b2fc14c974b2ca09b38de09c28237f240175205b",
+      "computedHash": "020546d929625ab6d695c10ec5a19fdbf4130318cdfdcd2397f5c5ea15597149",
+      "skillPath": "skills/tanstack-integration/SKILL.md",
+      "source": "DeckardGer/tanstack-agent-skills",
+      "sourceType": "github"
+    },
+    "tanstack-query-best-practices": {
+      "commit": "b2fc14c974b2ca09b38de09c28237f240175205b",
+      "computedHash": "7e22c25af6f7dd31ab76fb5b1415afe9f49caf613581c04ed04e0e8591ea704a",
+      "skillPath": "skills/tanstack-query/SKILL.md",
+      "source": "DeckardGer/tanstack-agent-skills",
+      "sourceType": "github"
+    },
+    "tanstack-router-best-practices": {
+      "commit": "b2fc14c974b2ca09b38de09c28237f240175205b",
+      "computedHash": "3a74cd79d04b5b6e8e006902d74c8415d8a3811e0d969cf4d77a702baeada03f",
+      "skillPath": "skills/tanstack-router/SKILL.md",
+      "source": "DeckardGer/tanstack-agent-skills",
+      "sourceType": "github"
+    },
+    "uv": {
+      "commit": "5909ea5a409ca1c5cd089c5129fcd0c3467cf67f",
+      "computedHash": "dc731173401706ae12ce2e71d1b4b088149af9f0c5b7023301e11f0a16474380",
+      "skillPath": "plugins/astral/skills/uv/SKILL.md",
+      "source": "astral-sh/agent-plugins",
+      "sourceType": "github"
+    },
+    "vercel-composition-patterns": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "computedHash": "b65525acaa709f7565aefd21d5def822cb4169cb1e78cd0e4fef630f084ff088",
+      "skillPath": "skills/composition-patterns/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
+    },
+    "vite": {
+      "commit": "33347c73b1227a4e15ee653fc4d617ac2e820b86",
+      "computedHash": "db9eea82d8bf6ce0f60a4a1d94a626c718df7d97160b5f1d5b150647e0c401b3",
+      "skillPath": "skills/vite/SKILL.md",
+      "source": "antfu/skills",
+      "sourceType": "github"
+    },
+    "web-design-guidelines": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "computedHash": "5994e4cfd86144903d2ba750f862b9e36af15e3297aac983679e347b99f6cb71",
+      "skillPath": "skills/web-design-guidelines/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
