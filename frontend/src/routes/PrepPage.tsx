@@ -5,92 +5,111 @@ import {
   Check,
   CheckSquare,
   ClipboardCopy,
+  Loader2,
   Plus,
   Printer,
+  Save,
   Sparkles,
   Square,
   Trash2,
 } from 'lucide-react';
-import { useDaughterUpdateAiPlaceholder } from '@/api/aiHooks';
 import {
+  latestDaughterUpdateQueryOptions,
   prepQueryOptions,
-  storyQueryOptions,
-  trendsQueryOptions,
   useAddDoctorQuestion,
   useDeleteDoctorQuestion,
+  useGenerateDaughterUpdate,
+  useSaveDaughterUpdate,
   useTogglePrepChecklist,
   useUpdateDoctorQuestion,
 } from '@/api/queries';
+import type { DaughterTone, DaughterTopic } from '@/api/types';
 import { useToast } from '@/components/layout/ToastContext';
 import { ProvenanceBadge } from '@/components/provenance/ProvenanceBadge';
 import { getConflictKey } from '@/components/safety/ConflictCard';
-import {
-  buildDaughterUpdateDraft,
-  formatClinicalDate,
-  type DaughterSectionKey,
-} from '@/lib/format';
+import { formatClinicalDate } from '@/lib/format';
 
-const DAUGHTER_TOPICS: { key: DaughterSectionKey; label: string }[] = [
-  { key: 'progress', label: 'Daily habits & wellbeing' },
-  { key: 'labs', label: 'Lab numbers (HbA1c, BP, LDL, Weight)' },
-  { key: 'medicines', label: 'Medicines & Metformin check' },
-  { key: 'hospital', label: 'July recovery, eyes & flu shot' },
-  { key: 'followup', label: '9 Feb visit plan' },
+const DAUGHTER_TOPICS: { key: DaughterTopic; label: string }[] = [
+  { key: 'overall_progress', label: 'Overall progress & lab numbers' },
+  { key: 'lifestyle_wins', label: 'Daily habits & wellbeing' },
+  { key: 'july_recovery', label: 'July recovery, eyes & flu shot' },
+  { key: 'medicines_and_feb_visit', label: 'Medicines & 9 Feb visit' },
+];
+
+const DAUGHTER_TONES: { key: DaughterTone; label: string }[] = [
+  { key: 'warm_detailed', label: 'Warm & detailed' },
+  { key: 'short_whatsapp', label: 'Short WhatsApp' },
 ];
 
 export function PrepPage() {
   const prepQuery = useQuery(prepQueryOptions());
-  const storyQuery = useQuery(storyQueryOptions());
-  const trendsQuery = useQuery(trendsQueryOptions());
+  const latestDraftQuery = useQuery(latestDaughterUpdateQueryOptions());
   const toggleChecklist = useTogglePrepChecklist();
   const addQuestion = useAddDoctorQuestion();
   const updateQuestion = useUpdateDoctorQuestion();
   const deleteQuestion = useDeleteDoctorQuestion();
-  const daughterAi = useDaughterUpdateAiPlaceholder();
+  const generateDraft = useGenerateDaughterUpdate();
+  const saveDraft = useSaveDaughterUpdate();
   const { notify } = useToast();
 
   const [newQuestion, setNewQuestion] = useState('');
-  const [tone, setTone] = useState<'warm' | 'brief'>('warm');
-  const [included, setIncluded] = useState<Record<DaughterSectionKey, boolean>>({
-    progress: true,
-    labs: true,
-    medicines: true,
-    hospital: true,
-    followup: true,
-  });
+  const [tone, setTone] = useState<DaughterTone>('warm_detailed');
+  const [topics, setTopics] = useState<DaughterTopic[]>([
+    'overall_progress',
+    'lifestyle_wins',
+    'july_recovery',
+    'medicines_and_feb_visit',
+  ]);
   const [customDraft, setCustomDraft] = useState('');
-  const [draftEdited, setDraftEdited] = useState(false);
+  const [draftDirty, setDraftDirty] = useState(false);
 
   const prep = prepQuery.data;
+  const latestDraft = latestDraftQuery.data;
 
   useEffect(() => {
-    if (!prep || draftEdited) return;
-    const generated = buildDaughterUpdateDraft({
-      story: storyQuery.data,
-      metrics: trendsQuery.data?.metrics,
-      daysUntilVisit: prep.days_until_visit,
-      tone,
-      included,
-    });
-    setCustomDraft(generated);
-  }, [prep, storyQuery.data, trendsQuery.data, tone, included, draftEdited]);
+    if (!latestDraft || draftDirty) return;
+    setTone(latestDraft.tone);
+    setTopics(latestDraft.topics);
+    setCustomDraft(latestDraft.draft_text);
+  }, [latestDraft, draftDirty]);
 
-  function regenerateDraft(
-    nextTone: 'warm' | 'brief',
-    nextIncluded: Record<DaughterSectionKey, boolean>
-  ) {
-    setTone(nextTone);
-    setIncluded(nextIncluded);
-    setDraftEdited(false);
-    if (!prep) return;
-    setCustomDraft(
-      buildDaughterUpdateDraft({
-        story: storyQuery.data,
-        metrics: trendsQuery.data?.metrics,
-        daysUntilVisit: prep.days_until_visit,
-        tone: nextTone,
-        included: nextIncluded,
-      })
+  function toggleTopic(key: DaughterTopic) {
+    setTopics((prev) => {
+      if (prev.includes(key)) {
+        return prev.length > 1 ? prev.filter((t) => t !== key) : prev;
+      }
+      return [...prev, key];
+    });
+  }
+
+  function handleGenerateDraft() {
+    if (topics.length === 0 || generateDraft.isPending) return;
+    generateDraft.mutate(
+      { topics, tone },
+      {
+        onSuccess: (res) => {
+          setCustomDraft(res.draft_text);
+          setDraftDirty(false);
+          notify(
+            res.used_fallback
+              ? 'Drafted from your verified records (offline fallback).'
+              : 'New calm update drafted with Local AI.'
+          );
+        },
+      }
+    );
+  }
+
+  function handleSaveEdits() {
+    if (!customDraft.trim() || saveDraft.isPending) return;
+    saveDraft.mutate(
+      { draft_text: customDraft.trim(), topics, tone },
+      {
+        onSuccess: () => {
+          setDraftDirty(false);
+          notify('Saved your edits.');
+        },
+      }
     );
   }
 
@@ -387,26 +406,45 @@ export function PrepPage() {
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 id="daughter-heading" className="text-xl font-semibold text-ink">
-              Update for My Daughter
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id="daughter-heading" className="text-xl font-semibold text-ink">
+                Update for My Daughter
+              </h2>
+              {latestDraft ? (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                    latestDraft.used_fallback
+                      ? 'bg-paper text-muted'
+                      : 'bg-mint-tint text-teal-brand'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  {latestDraft.used_fallback
+                    ? 'Verified template (offline fallback)'
+                    : latestDraft.model
+                      ? `Drafted by Local AI`
+                      : 'Saved draft'}
+                </span>
+              ) : null}
+            </div>
             <p className="mt-1 text-sm text-muted">
-              Choose what to share, edit freely, then copy straight into WhatsApp or SMS.
+              Choose topics and tone, draft a calm message from your verified facts, edit freely,
+              and copy straight into WhatsApp.
             </p>
           </div>
 
           <div className="inline-flex rounded-xl border border-border-soft bg-paper p-1">
-            {(['warm', 'brief'] as const).map((t) => (
+            {DAUGHTER_TONES.map(({ key, label }) => (
               <button
-                key={t}
+                key={key}
                 type="button"
-                aria-pressed={tone === t}
-                onClick={() => regenerateDraft(t, included)}
-                className={`pressable min-h-9 rounded-lg px-3 py-1 text-sm font-medium capitalize ${
-                  tone === t ? 'bg-teal-brand text-white' : 'text-muted hover:text-ink'
+                aria-pressed={tone === key}
+                onClick={() => setTone(key)}
+                className={`pressable min-h-9 rounded-lg px-3 py-1 text-sm font-medium ${
+                  tone === key ? 'bg-teal-brand text-white' : 'text-muted hover:text-ink'
                 }`}
               >
-                {t}
+                {label}
               </button>
             ))}
           </div>
@@ -415,13 +453,13 @@ export function PrepPage() {
         {/* Include / exclude topic toggles */}
         <div className="flex flex-wrap gap-2">
           {DAUGHTER_TOPICS.map(({ key, label }) => {
-            const active = included[key];
+            const active = topics.includes(key);
             return (
               <button
                 key={key}
                 type="button"
                 aria-pressed={active}
-                onClick={() => regenerateDraft(tone, { ...included, [key]: !active })}
+                onClick={() => toggleTopic(key)}
                 className={`pressable inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium ${
                   active
                     ? 'border-teal-brand bg-mint-tint text-teal-brand'
@@ -441,33 +479,54 @@ export function PrepPage() {
           </label>
           <textarea
             id="daughter-draft"
-            rows={9}
+            rows={8}
             value={customDraft}
             onChange={(e) => {
-              setDraftEdited(true);
+              setDraftDirty(true);
               setCustomDraft(e.target.value);
             }}
             className="w-full rounded-2xl border border-border-soft bg-paper p-4 text-sm leading-relaxed text-ink sm:text-base"
           />
+          {latestDraft?.updated_at ? (
+            <p className="tabular-nums mt-1.5 text-xs text-muted">
+              {draftDirty
+                ? 'Unsaved edits — tap Save edits to keep them.'
+                : `Last updated ${formatClinicalDate(latestDraft.updated_at)}`}
+            </p>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={() => void handleCopyUpdate()}
-            className="pressable inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-brand px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-brand-hover"
+            disabled={generateDraft.isPending}
+            onClick={handleGenerateDraft}
+            className="pressable inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-brand px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-60"
           >
-            <ClipboardCopy className="h-4 w-4" aria-hidden="true" />
-            Copy for WhatsApp
+            {generateDraft.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+            )}
+            {generateDraft.isPending ? 'Drafting calmly…' : 'Draft with Local AI'}
           </button>
           <button
             type="button"
-            disabled
-            title={daughterAi.helperLabel}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-border-soft bg-paper px-4 py-2 text-sm font-medium text-muted opacity-80"
+            disabled={!draftDirty || !customDraft.trim() || saveDraft.isPending}
+            onClick={handleSaveEdits}
+            className="pressable inline-flex min-h-11 items-center gap-2 rounded-xl border border-border-soft bg-paper px-4 py-2 text-sm font-semibold text-ink hover:bg-mint-tint disabled:opacity-50"
           >
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
-            Rewrite in a warmer tone (coming soon)
+            <Save className="h-4 w-4" aria-hidden="true" />
+            {saveDraft.isPending ? 'Saving…' : 'Save edits'}
+          </button>
+          <button
+            type="button"
+            disabled={!customDraft.trim()}
+            onClick={() => void handleCopyUpdate()}
+            className="pressable inline-flex min-h-11 items-center gap-2 rounded-xl border border-teal-brand/30 bg-mint-tint px-4 py-2 text-sm font-semibold text-teal-brand hover:bg-teal-brand/10 disabled:opacity-50"
+          >
+            <ClipboardCopy className="h-4 w-4" aria-hidden="true" />
+            Copy message
           </button>
         </div>
       </section>

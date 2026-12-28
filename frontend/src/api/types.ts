@@ -91,6 +91,7 @@ export interface DocumentSummary {
   plain_summary: PlainSummary;
   match_snippet: string | null;
   match_section: string | null;
+  has_ai_explanation: boolean;
 }
 
 export interface DocumentDetail extends DocumentSummary {
@@ -400,4 +401,101 @@ export interface DemoResetResponse {
   questions_count: number;
   checklist_count: number;
   conflicts: ConflictsResponse;
+}
+
+export type AiSourceType = 'document' | 'leaflet' | 'my_history';
+export type DaughterTopic =
+  | 'overall_progress'
+  | 'lifestyle_wins'
+  | 'july_recovery'
+  | 'medicines_and_feb_visit';
+export type DaughterTone = 'warm_detailed' | 'short_whatsapp';
+
+export interface AiCitation {
+  source_type: AiSourceType;
+  label: string;
+  date: string | null;
+  excerpt: string;
+  doc_id: number | null;
+  history_item_id: number | null;
+  disclaimer: string | null;
+}
+
+export interface AskRequest {
+  question: string;
+  focus_doc_id?: number | null;
+  session_id?: string;
+}
+
+export interface AskResponse {
+  id: number | null;
+  answer: string;
+  citations: AiCitation[];
+  is_uncertain: boolean;
+  defer_to_doctor: boolean;
+  suggested_doctor_question: string | null;
+  source_rule_code: string | null;
+  used_fallback: boolean;
+  created_at: string;
+}
+
+export interface ChatMessageOut {
+  id: number;
+  role: 'user' | 'assistant';
+  content: string;
+  citations: AiCitation[];
+  is_uncertain: boolean;
+  defer_to_doctor: boolean;
+  suggested_doctor_question: string | null;
+  source_rule_code: string | null;
+  used_fallback: boolean;
+  created_at: string;
+}
+
+export interface ChatHistoryResponse {
+  session_id: string;
+  items: ChatMessageOut[];
+}
+
+export interface ChatClearResponse {
+  cleared: boolean;
+  deleted_count: number;
+}
+
+export interface DocumentExplanationResponse {
+  document_id: number;
+  doc_title: string;
+  doc_date: string;
+  source_type: 'document' | 'leaflet';
+  summary: string;
+  key_points: string[];
+  what_this_means_for_you: string;
+  disclaimer: string | null;
+  cached: boolean;
+  used_fallback: boolean;
+  model: string | null;
+  generated_at: string;
+}
+
+export interface DaughterUpdateGenerateRequest {
+  topics: DaughterTopic[];
+  tone: DaughterTone;
+}
+
+export interface DaughterUpdateSaveRequest {
+  draft_text: string;
+  topics: DaughterTopic[];
+  tone: DaughterTone;
+}
+
+export interface DaughterUpdateDraftOut {
+  id: number | null;
+  tone: DaughterTone;
+  topics: DaughterTopic[];
+  draft_text: string;
+  citations: AiCitation[];
+  used_fallback: boolean;
+  verified_numbers_ok: boolean;
+  model: string | null;
+  updated_at: string;
 }

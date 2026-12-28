@@ -10,9 +10,10 @@ import {
   Pill,
   RotateCcw,
   ShieldAlert,
+  Sparkles,
   WifiOff,
 } from 'lucide-react';
-import { getOllamaStatusLabel } from '@/api/aiHooks';
+import { getOllamaStatusLabel, isOllamaReady } from '@/api/aiHooks';
 import {
   conflictsQueryOptions,
   healthQueryOptions,
@@ -42,6 +43,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { openChecks } = useLiveChecks();
   const [confirmOpen, setConfirmOpen] = useState(false);
 
+  const ollamaReady = isOllamaReady(healthQuery.data?.ollama);
   const ollamaLabel = getOllamaStatusLabel(healthQuery.data?.ollama);
   const safetyConflicts = (conflictsQuery.data?.items ?? []).filter(
     (c) => c.category !== 'preventive'
@@ -140,8 +142,18 @@ export function AppShell({ children }: { children: ReactNode }) {
             <p className="mt-0.5 text-xs text-ink/80">Skin rash · noted in 6 records</p>
           </div>
 
-          <div className="flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-paper px-3 py-2 text-xs font-medium text-muted">
-            <WifiOff className="h-3.5 w-3.5 shrink-0 text-teal-brand" aria-hidden="true" />
+          <div
+            className={`flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-2 text-[11px] font-medium ${
+              ollamaReady
+                ? 'border border-teal-brand/20 bg-mint-tint text-teal-brand'
+                : 'bg-paper text-muted'
+            }`}
+          >
+            {ollamaReady ? (
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-teal-brand" aria-hidden="true" />
+            ) : (
+              <WifiOff className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
+            )}
             <span>{ollamaLabel}</span>
           </div>
 

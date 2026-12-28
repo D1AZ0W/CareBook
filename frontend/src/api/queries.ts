@@ -7,12 +7,20 @@ import {
 } from '@tanstack/react-query';
 import { ApiError, fetchJson } from './client';
 import type {
+  AskRequest,
+  AskResponse,
+  ChatClearResponse,
+  ChatHistoryResponse,
   ConflictsResponse,
+  DaughterUpdateDraftOut,
+  DaughterUpdateGenerateRequest,
+  DaughterUpdateSaveRequest,
   DemoResetResponse,
   DoctorQuestionCreate,
   DoctorQuestionOut,
   DoctorQuestionUpdate,
   DocumentDetail,
+  DocumentExplanationResponse,
   DocumentSearchResponse,
   HealthResponse,
   HistoryDeleteResponse,
@@ -69,6 +77,9 @@ export const carebookKeys = {
   document: (docId: number) => [...carebookKeys.all, 'document', docId] as const,
   history: (filters?: { category?: string }) =>
     [...carebookKeys.all, 'history', filters ?? {}] as const,
+  chat: () => [...carebookKeys.all, 'chat'] as const,
+  daughterUpdate: () => [...carebookKeys.all, 'daughter-update'] as const,
+  docExplanation: (docId: number) => [...carebookKeys.all, 'doc-explanation', docId] as const,
 };
 
 export const healthQueryOptions = () =>
@@ -136,6 +147,30 @@ export const historyQueryOptions = (filters?: { category?: string }) => {
   });
 };
 
+export const chatHistoryQueryOptions = () =>
+  queryOptions({
+    queryKey: carebookKeys.chat(),
+    queryFn: () => fetchJson<ChatHistoryResponse>('/api/v1/ai/chat'),
+  });
+
+export const latestDaughterUpdateQueryOptions = () =>
+  queryOptions({
+    queryKey: carebookKeys.daughterUpdate(),
+    queryFn: () => fetchJson<DaughterUpdateDraftOut>('/api/v1/ai/daughter-update/latest'),
+  });
+
+export const documentExplanationQueryOptions = (docId: number) =>
+  queryOptions({
+    queryKey: carebookKeys.docExplanation(docId),
+    queryFn: () =>
+      fetchJson<DocumentExplanationResponse>(`/api/v1/ai/explain-document/${docId}`, {
+        method: 'POST',
+        body: JSON.stringify({ regenerate: false }),
+      }),
+    enabled: docId > 0,
+    staleTime: Infinity,
+  });
+
 function invalidateClinicalState(qc: ReturnType<typeof useQueryClient>) {
   return Promise.all([
     qc.invalidateQueries({ queryKey: carebookKeys.history() }),
@@ -197,7 +232,82 @@ export function useResetDemoData() {
       }),
     onSuccess: (res) => {
       qc.setQueryData(carebookKeys.conflicts(), res.conflicts);
-      return invalidateClinicalState(qc);
+      return Promise.all([
+        invalidateClinicalState(qc),
+        qc.invalidateQueries({ queryKey: carebookKeys.chat() }),
+        qc.invalidateQueries({ queryKey: carebookKeys.daughterUpdate() }),
+      ]);
+    },
+  });
+}
+
+export function useAskCareBook() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: AskRequest) =>
+      fetchJson<AskResponse>('/api/v1/ai/ask', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: carebookKeys.chat() }),
+  });
+}
+
+export function useClearChat() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      fetchJson<ChatClearResponse>('/api/v1/ai/chat', {
+        method: 'DELETE',
+      }),
+    onSuccess: () => {
+      qc.setQueryData<ChatHistoryResponse>(carebookKeys.chat(), {
+        session_id: 'default',
+        items: [],
+      });
+    },
+  });
+}
+
+export function useRegenerateDocumentExplanation(docId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      fetchJson<DocumentExplanationResponse>(`/api/v1/ai/explain-document/${docId}`, {
+        method: 'POST',
+        body: JSON.stringify({ regenerate: true }),
+      }),
+    onSuccess: (data) => {
+      qc.setQueryData(carebookKeys.docExplanation(docId), data);
+      return qc.invalidateQueries({ queryKey: carebookKeys.documents() });
+    },
+  });
+}
+
+export function useGenerateDaughterUpdate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: DaughterUpdateGenerateRequest) =>
+      fetchJson<DaughterUpdateDraftOut>('/api/v1/ai/daughter-update', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (data) => {
+      qc.setQueryData(carebookKeys.daughterUpdate(), data);
+    },
+  });
+}
+
+export function useSaveDaughterUpdate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: DaughterUpdateSaveRequest) =>
+      fetchJson<DaughterUpdateDraftOut>('/api/v1/ai/daughter-update/latest', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (data) => {
+      qc.setQueryData(carebookKeys.daughterUpdate(), data);
     },
   });
 }

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { BookOpen, FileText, MessageCircleQuestion, Search, X } from 'lucide-react';
+import { BookOpen, FileText, MessageCircleQuestion, Search, Sparkles, X } from 'lucide-react';
 import { documentsQueryOptions } from '@/api/queries';
 import { OriginalNoteDrawer } from '@/components/documents/OriginalNoteDrawer';
 import { ProvenanceBadge } from '@/components/provenance/ProvenanceBadge';
@@ -147,6 +147,13 @@ export function DocumentsPage() {
                   </span>
                 </div>
 
+                {doc.has_ai_explanation ? (
+                  <p className="mt-2 inline-flex w-fit items-center gap-1 rounded-full bg-mint-tint px-2.5 py-0.5 text-[11px] font-medium text-teal-brand">
+                    <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    Local AI explained
+                  </p>
+                ) : null}
+
                 {isLeaflet ? (
                   <p className="mt-2 rounded-lg bg-leaflet-soft px-2.5 py-1.5 text-xs font-semibold text-leaflet-ink">
                     General info — Dr. A. Sample’s instructions come first.
@@ -184,7 +191,7 @@ export function DocumentsPage() {
                     ) : (
                       <FileText className="h-4 w-4 shrink-0" aria-hidden="true" />
                     )}
-                    View original note
+                    Plain-language &amp; original record
                   </button>
                   <Link
                     to="/documents/$docId"
