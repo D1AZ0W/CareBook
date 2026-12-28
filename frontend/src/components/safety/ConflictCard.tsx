@@ -4,6 +4,10 @@ import type { ConflictItem } from '@/api/types';
 import { useToast } from '@/components/layout/ToastContext';
 import { CitationQuoteRow, ProvenanceBadge } from '@/components/provenance/ProvenanceBadge';
 
+export function getConflictKey(conflict: ConflictItem, idx: number): string {
+  return `${conflict.rule_code}-${conflict.citations[0]?.history_item_id ?? idx}`;
+}
+
 interface ConflictCardProps {
   conflict: ConflictItem;
   showQuotesByDefault?: boolean;

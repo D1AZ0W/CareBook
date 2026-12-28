@@ -591,8 +591,8 @@ def evaluate_conflicts(
                 ],
             )
 
-    # Rule 11: Home BP trend watch
-    for bp in active_bp:
+    # Rule 11: Home BP trend watch (newest active reading first)
+    for bp in reversed(active_bp):
         structured = _parse_structured(bp)
         sys_val = structured.get("systolic")
         dia_val = structured.get("diastolic")
@@ -602,7 +602,10 @@ def evaluate_conflicts(
                 sys_val, dia_val = int(pair_match.group(1)), int(pair_match.group(2))
         if sys_val is None or dia_val is None:
             continue
-        sys_num, dia_num = int(sys_val), int(dia_val)
+        try:
+            sys_num, dia_num = int(sys_val), int(dia_val)
+        except (TypeError, ValueError):
+            continue
         if sys_num >= 140 or dia_num >= 90:
             add_item(
                 rule_code="HIST_BP_TREND_WATCH",

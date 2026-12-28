@@ -1,10 +1,11 @@
 import {
+  MutationCache,
   QueryClient,
   queryOptions,
   useMutation,
   useQueryClient,
 } from '@tanstack/react-query';
-import { fetchJson } from './client';
+import { ApiError, fetchJson } from './client';
 import type {
   ConflictsResponse,
   DemoResetResponse,
@@ -26,7 +27,22 @@ import type {
   TrendsResponse,
 } from './types';
 
+let mutationErrorHandler: ((message: string) => void) | null = null;
+
+export function setMutationErrorHandler(fn: ((message: string) => void) | null) {
+  mutationErrorHandler = fn;
+}
+
 export const queryClient = new QueryClient({
+  mutationCache: new MutationCache({
+    onError: (error) => {
+      const msg =
+        error instanceof ApiError && error.status >= 400 && error.status < 500
+          ? error.message
+          : 'Could not save that change. Make sure CareBook is running on this computer and try again.';
+      mutationErrorHandler?.(msg);
+    },
+  }),
   defaultOptions: {
     queries: {
       // Keep 127.0.0.1 requests running even when Wi-Fi / internet is off.
@@ -123,7 +139,6 @@ export const historyQueryOptions = (filters?: { category?: string }) => {
 function invalidateClinicalState(qc: ReturnType<typeof useQueryClient>) {
   return Promise.all([
     qc.invalidateQueries({ queryKey: carebookKeys.history() }),
-    qc.invalidateQueries({ queryKey: carebookKeys.conflicts() }),
     qc.invalidateQueries({ queryKey: carebookKeys.story() }),
     qc.invalidateQueries({ queryKey: carebookKeys.prep() }),
   ]);
@@ -137,7 +152,10 @@ export function useCreateHistoryItem() {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
-    onSuccess: () => invalidateClinicalState(qc),
+    onSuccess: (res) => {
+      qc.setQueryData(carebookKeys.conflicts(), res.conflicts);
+      return invalidateClinicalState(qc);
+    },
   });
 }
 
@@ -149,7 +167,10 @@ export function useUpdateHistoryItem() {
         method: 'PATCH',
         body: JSON.stringify(payload),
       }),
-    onSuccess: () => invalidateClinicalState(qc),
+    onSuccess: (res) => {
+      qc.setQueryData(carebookKeys.conflicts(), res.conflicts);
+      return invalidateClinicalState(qc);
+    },
   });
 }
 
@@ -160,7 +181,10 @@ export function useDeleteHistoryItem() {
       fetchJson<HistoryDeleteResponse>(`/api/v1/history/${id}`, {
         method: 'DELETE',
       }),
-    onSuccess: () => invalidateClinicalState(qc),
+    onSuccess: (res) => {
+      qc.setQueryData(carebookKeys.conflicts(), res.conflicts);
+      return invalidateClinicalState(qc);
+    },
   });
 }
 
@@ -171,7 +195,10 @@ export function useResetDemoData() {
       fetchJson<DemoResetResponse>('/api/v1/demo/reset', {
         method: 'POST',
       }),
-    onSuccess: () => invalidateClinicalState(qc),
+    onSuccess: (res) => {
+      qc.setQueryData(carebookKeys.conflicts(), res.conflicts);
+      return invalidateClinicalState(qc);
+    },
   });
 }
 

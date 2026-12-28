@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useRouterState } from '@tanstack/react-router';
 import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 import { conflictsQueryOptions } from '@/api/queries';
-import { ConflictCard } from '@/components/safety/ConflictCard';
+import { ConflictCard, getConflictKey } from '@/components/safety/ConflictCard';
 
 interface LiveChecksContextValue {
   isOpen: boolean;
@@ -12,8 +12,6 @@ interface LiveChecksContextValue {
 }
 
 const LiveChecksContext = createContext<LiveChecksContextValue | null>(null);
-
-const SEVERITY_ORDER = { urgent: 0, amber: 1, info: 2 } as const;
 
 export function LiveChecksProvider({ children }: { children: ReactNode }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -54,9 +52,7 @@ function LiveChecksDrawer({ onClose }: { onClose: () => void }) {
   }, [onClose]);
 
   const allItems = conflictsQuery.data?.items ?? [];
-  const safetyItems = allItems
-    .filter((item) => item.category !== 'preventive')
-    .sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
+  const safetyItems = allItems.filter((item) => item.category !== 'preventive');
   const preventiveItems = allItems.filter((item) => item.category === 'preventive');
 
   const urgentCount = safetyItems.filter((i) => i.severity === 'urgent').length;
@@ -140,8 +136,8 @@ function LiveChecksDrawer({ onClose }: { onClose: () => void }) {
             </div>
           ) : (
             <div className="space-y-3">
-              {safetyItems.map((item) => (
-                <ConflictCard key={item.rule_code} conflict={item} />
+              {safetyItems.map((item, idx) => (
+                <ConflictCard key={getConflictKey(item, idx)} conflict={item} />
               ))}
             </div>
           )}
@@ -153,8 +149,8 @@ function LiveChecksDrawer({ onClose }: { onClose: () => void }) {
                 Upcoming 9 Feb reminders ({preventiveItems.length})
               </summary>
               <div className="mt-3 space-y-3">
-                {preventiveItems.map((item) => (
-                  <ConflictCard key={item.rule_code} conflict={item} />
+                {preventiveItems.map((item, idx) => (
+                  <ConflictCard key={getConflictKey(item, idx)} conflict={item} />
                 ))}
               </div>
             </details>

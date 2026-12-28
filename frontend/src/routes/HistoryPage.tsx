@@ -39,7 +39,7 @@ import type {
 import { AddHistoryDrawer } from '@/components/history/AddHistoryDrawer';
 import { useToast } from '@/components/layout/ToastContext';
 import { CitationQuoteRow, ProvenanceBadge } from '@/components/provenance/ProvenanceBadge';
-import { ConflictCard } from '@/components/safety/ConflictCard';
+import { ConflictCard, getConflictKey } from '@/components/safety/ConflictCard';
 import { useLiveChecks } from '@/components/safety/LiveChecksContext';
 import { formatClinicalDate } from '@/lib/format';
 
@@ -172,11 +172,13 @@ function MetforminConfirmCard({
   item,
   alreadyInQuestions,
   isAdding,
+  disabled,
   onAddQuestion,
 }: {
   item: MedicineStripItem;
   alreadyInQuestions: boolean;
   isAdding: boolean;
+  disabled?: boolean;
   onAddQuestion: () => void;
 }) {
   const [showQuotes, setShowQuotes] = useState(false);
@@ -210,7 +212,7 @@ function MetforminConfirmCard({
           <button
             type="button"
             onClick={onAddQuestion}
-            disabled={isAdding}
+            disabled={isAdding || disabled}
             className="pressable inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-brand px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-60"
           >
             <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -247,6 +249,7 @@ function MetforminConfirmCard({
 function HistoryRow({
   item,
   flagSeverity,
+  isSaving,
   onOpenChecks,
   onEditSave,
   onToggleActive,
@@ -254,8 +257,9 @@ function HistoryRow({
 }: {
   item: HistoryItemOut;
   flagSeverity: 'urgent' | 'amber' | null;
+  isSaving: boolean;
   onOpenChecks: () => void;
-  onEditSave: (id: number, label: string, notes: string) => void;
+  onEditSave: (id: number, label: string, notes: string, onSaved: () => void) => void;
   onToggleActive: (item: HistoryItemOut) => void;
   onRemove: (item: HistoryItemOut) => void;
 }) {
@@ -267,7 +271,7 @@ function HistoryRow({
 
   useEffect(() => {
     if (!menuOpen) return;
-    function onPointerDown(e: MouseEvent) {
+    function onPointerDown(e: PointerEvent) {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
       }
@@ -275,10 +279,10 @@ function HistoryRow({
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') setMenuOpen(false);
     }
-    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [menuOpen]);
@@ -288,7 +292,14 @@ function HistoryRow({
   if (editing) {
     return (
       <li className="p-4">
-        <div className="space-y-2.5">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!editLabel.trim() || isSaving) return;
+            onEditSave(item.id, editLabel.trim(), editNotes.trim(), () => setEditing(false));
+          }}
+          className="space-y-2.5"
+        >
           <div className="grid gap-2 sm:grid-cols-2">
             <div>
               <label htmlFor={`edit-label-${item.id}`} className="sr-only">
@@ -318,15 +329,11 @@ function HistoryRow({
           </div>
           <div className="flex gap-2">
             <button
-              type="button"
-              onClick={() => {
-                if (!editLabel.trim()) return;
-                onEditSave(item.id, editLabel.trim(), editNotes.trim());
-                setEditing(false);
-              }}
-              className="pressable min-h-10 rounded-xl bg-teal-brand px-4 py-1.5 text-sm font-semibold text-white"
+              type="submit"
+              disabled={isSaving || !editLabel.trim()}
+              className="pressable min-h-10 rounded-xl bg-teal-brand px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-60"
             >
-              Save
+              {isSaving ? 'Saving…' : 'Save'}
             </button>
             <button
               type="button"
@@ -340,7 +347,7 @@ function HistoryRow({
               Cancel
             </button>
           </div>
-        </div>
+        </form>
       </li>
     );
   }
@@ -528,25 +535,11 @@ export function HistoryPage() {
   }, [safetyConflicts]);
 
   const filterCounts = useMemo(() => {
-    const counts: Record<HistoryFilterKey, number> = {
-      all: historyItems.length,
-      strips: 0,
-      conditions: 0,
-      symptoms: 0,
-      allergies: 0,
-      bp: 0,
-      habits: 0,
-      family: 0,
-    };
-    for (const item of historyItems) {
-      if (item.category === 'medicine') counts.strips += 1;
-      else if (item.category === 'condition' || item.category === 'past_illness') {
-        counts.conditions += 1;
-      } else if (item.category === 'symptom') counts.symptoms += 1;
-      else if (item.category === 'allergy') counts.allergies += 1;
-      else if (item.category === 'bp_reading') counts.bp += 1;
-      else if (item.category === 'habit') counts.habits += 1;
-      else if (item.category === 'family_history') counts.family += 1;
+    const counts = {} as Record<HistoryFilterKey, number>;
+    for (const chip of FILTER_CHIPS) {
+      counts[chip.key] = chip.categories
+        ? historyItems.filter((i) => chip.categories!.includes(i.category)).length
+        : historyItems.length;
     }
     return counts;
   }, [historyItems]);
@@ -563,14 +556,15 @@ export function HistoryPage() {
 
   function handleAddMetforminQuestion() {
     if (!docConflict?.suggested_question || docConflict.already_in_questions) return;
+    const cite = docConflict.citations.find((c) => c.doc_id === 7) ?? docConflict.citations[0];
     addQuestion.mutate(
       {
         question_text: docConflict.suggested_question,
         reason_text: docConflict.message,
         source_lane: 'medical_record',
-        source_doc_id: 7,
+        source_doc_id: cite?.doc_id ?? 7,
         source_rule_code: docConflict.rule_code,
-        source_quote: docConflict.citations[1]?.quote ?? null,
+        source_quote: cite?.quote ?? null,
       },
       {
         onSuccess: () => notify('Metformin dose question added to your 9 Feb list.'),
@@ -608,8 +602,8 @@ export function HistoryPage() {
       {/* Safety exception: urgent red alerts always render inline immediately */}
       {urgentChecks.length > 0 ? (
         <section aria-label="Urgent safety alerts" className="space-y-3">
-          {urgentChecks.map((check) => (
-            <ConflictCard key={check.rule_code} conflict={check} showQuotesByDefault />
+          {urgentChecks.map((check, idx) => (
+            <ConflictCard key={getConflictKey(check, idx)} conflict={check} showQuotesByDefault />
           ))}
         </section>
       ) : null}
@@ -670,7 +664,14 @@ export function HistoryPage() {
 
       {/* Tab 1: Compact Medicines & Strips */}
       {activeTab === 'medicines' ? (
-        meds ? (
+        medicinesQuery.isError ? (
+          <div className="rounded-2xl border border-urgent-ink/25 bg-urgent-soft p-6 text-ink">
+            <h2 className="text-lg font-semibold text-urgent-ink">Could not load your medicines</h2>
+            <p className="mt-1.5 text-sm text-ink/85">
+              Make sure CareBook is running on this computer, then refresh this page.
+            </p>
+          </div>
+        ) : meds ? (
           <section aria-label="Medicines and strips" className="space-y-5">
             <div className="space-y-2.5">
               <h2 className="flex items-center gap-2 text-base font-semibold text-teal-brand">
@@ -695,6 +696,7 @@ export function HistoryPage() {
                   item={item}
                   alreadyInQuestions={Boolean(docConflict?.already_in_questions)}
                   isAdding={addQuestion.isPending}
+                  disabled={!docConflict}
                   onAddQuestion={handleAddMetforminQuestion}
                 />
               ))}
@@ -720,7 +722,9 @@ export function HistoryPage() {
                       Old / stopped strips to return ({meds.stopped_or_old_strips.length})
                     </span>
                     <span className="block truncate text-sm text-muted">
-                      Amlodipine 5 mg · Atorvastatin 10 mg · Azithromycin 500 mg · Metformin 500 mg
+                      {meds.stopped_or_old_strips
+                        .map((m) => [m.medicine_name, m.dose].filter(Boolean).join(' '))
+                        .join(' · ')}
                     </span>
                   </span>
                 </span>
@@ -789,7 +793,10 @@ export function HistoryPage() {
                       {meds.inpatient_history.length + meds.vaccines.length})
                     </span>
                     <span className="block truncate text-sm text-muted">
-                      July IV antibiotic · Seasonal flu shot · Pneumonia vaccine
+                      {[
+                        ...meds.inpatient_history.map((m) => m.medicine_name),
+                        ...meds.vaccines.map((v) => v.label),
+                      ].join(' · ')}
                     </span>
                   </span>
                 </span>
@@ -912,10 +919,26 @@ export function HistoryPage() {
             })}
           </div>
 
-          {filteredHistoryItems.length === 0 ? (
+          {historyQuery.isError ? (
+            <div className="rounded-2xl border border-urgent-ink/25 bg-urgent-soft p-6 text-ink">
+              <h3 className="text-lg font-semibold text-urgent-ink">
+                Could not load your My History notes
+              </h3>
+              <p className="mt-1.5 text-sm text-ink/85">
+                Make sure CareBook is running on this computer, then refresh this page.
+              </p>
+            </div>
+          ) : historyQuery.isLoading ? (
+            <div className="space-y-3">
+              <div className="h-20 animate-pulse rounded-2xl bg-border-soft/50" />
+              <div className="h-20 animate-pulse rounded-2xl bg-border-soft/40" />
+            </div>
+          ) : filteredHistoryItems.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-border-soft bg-paper-surface p-6 text-center">
               <p className="text-base font-medium text-ink">
-                No {activeFilterMeta.label.toLowerCase()} entries yet.
+                {historyFilter === 'all'
+                  ? 'No My History entries yet.'
+                  : `No ${activeFilterMeta.label.toLowerCase()} entries yet.`}
               </p>
               <p className="mt-1 text-sm text-muted">
                 Tap below to add one to your My History notes.
@@ -936,11 +959,17 @@ export function HistoryPage() {
                   key={item.id}
                   item={item}
                   flagSeverity={flaggedSeverityById.get(item.id) ?? null}
+                  isSaving={updateItem.isPending}
                   onOpenChecks={openChecks}
-                  onEditSave={(id, nextLabel, nextNotes) =>
+                  onEditSave={(id, nextLabel, nextNotes, onSaved) =>
                     updateItem.mutate(
                       { id, payload: { label: nextLabel, notes: nextNotes } },
-                      { onSuccess: () => notify('Updated your My History entry.') }
+                      {
+                        onSuccess: () => {
+                          notify('Updated your My History entry.');
+                          onSaved();
+                        },
+                      }
                     )
                   }
                   onToggleActive={(row) =>

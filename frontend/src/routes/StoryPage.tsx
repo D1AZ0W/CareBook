@@ -12,7 +12,7 @@ import {
 import { storyQueryOptions, trendsQueryOptions } from '@/api/queries';
 import { TrendSparkCard } from '@/components/charts/TrendSparkCard';
 import { ProvenanceBadge } from '@/components/provenance/ProvenanceBadge';
-import { ConflictCard } from '@/components/safety/ConflictCard';
+import { ConflictCard, getConflictKey } from '@/components/safety/ConflictCard';
 import { formatClinicalDate } from '@/lib/format';
 
 export function StoryPage() {
@@ -121,8 +121,8 @@ export function StoryPage() {
             </Link>
           </div>
           <div className="space-y-3">
-            {story.top_conflicts.map((conflict) => (
-              <ConflictCard key={conflict.rule_code} conflict={conflict} />
+            {story.top_conflicts.map((conflict, idx) => (
+              <ConflictCard key={getConflictKey(conflict, idx)} conflict={conflict} />
             ))}
           </div>
         </section>

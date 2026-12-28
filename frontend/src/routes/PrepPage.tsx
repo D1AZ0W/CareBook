@@ -23,6 +23,7 @@ import {
 } from '@/api/queries';
 import { useToast } from '@/components/layout/ToastContext';
 import { ProvenanceBadge } from '@/components/provenance/ProvenanceBadge';
+import { getConflictKey } from '@/components/safety/ConflictCard';
 import {
   buildDaughterUpdateDraft,
   formatClinicalDate,
@@ -119,6 +120,17 @@ export function PrepPage() {
     } catch {
       notify('Select the text box below and copy manually.', 'info');
     }
+  }
+
+  if (prepQuery.isError) {
+    return (
+      <div className="rounded-2xl border border-urgent-ink/25 bg-urgent-soft p-6 text-ink">
+        <h1 className="text-xl font-semibold text-urgent-ink">Could not load your 9 Feb prep sheet</h1>
+        <p className="mt-2 text-sm text-ink/85">
+          Make sure CareBook is running on this computer, then refresh this page.
+        </p>
+      </div>
+    );
   }
 
   if (prepQuery.isLoading || !prep) {
@@ -329,9 +341,9 @@ export function PrepPage() {
               Suggested from your records &amp; history
             </h3>
             <div className="mt-2 space-y-2">
-              {prep.suggested_questions.map((item) => (
+              {prep.suggested_questions.map((item, idx) => (
                 <div
-                  key={item.rule_code}
+                  key={getConflictKey(item, idx)}
                   className="flex flex-col gap-2 rounded-xl border border-amber-notice/25 bg-amber-soft/50 p-3 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0">

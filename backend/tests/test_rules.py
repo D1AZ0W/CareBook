@@ -177,9 +177,17 @@ def test_home_bp_watch_and_reference_date_shift(seeded_conn) -> None:
     assert "HIST_BP_TREND_WATCH" in by_code
     assert "33 days away" in by_code["PREP_FEB9_COUNTDOWN_AND_FASTING"].title
 
-    # Also test low BP warning
+    # Also test newest BP wins and malformed structured_data is skipped safely
     seeded_conn.execute("DELETE FROM patient_history_items WHERE category = 'bp_reading'")
-    _insert_history(seeded_conn, "bp_reading", "Home BP 88/54", {"systolic": 88, "diastolic": 54})
+    _insert_history(seeded_conn, "bp_reading", "Home BP 148/92", {"systolic": 148, "diastolic": 92})
+    _insert_history(seeded_conn, "bp_reading", "Home BP 86/52", {"systolic": 86, "diastolic": 52})
+    _insert_history(
+        seeded_conn,
+        "bp_reading",
+        "Bad BP entry",
+        {"systolic": "bad", "diastolic": "bad"},
+    )
     conflicts_low = evaluate_conflicts(seeded_conn, date(2026, 12, 28), date(2027, 2, 9))
     bp_item = next(c for c in conflicts_low.items if c.rule_code == "HIST_BP_TREND_WATCH")
+    assert "86/52" in bp_item.title
     assert "low" in bp_item.title.lower()

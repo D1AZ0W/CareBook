@@ -44,6 +44,11 @@ export function AddHistoryDrawer({
   useEffect(() => {
     if (isOpen) {
       setCategory(defaultCategory);
+      setLabel('');
+      setDoseMg('');
+      setSystolic('');
+      setDiastolic('');
+      setNotes('');
       setFormError(null);
     }
   }, [isOpen, defaultCategory]);
@@ -97,15 +102,26 @@ export function AddHistoryDrawer({
     if (category === 'bp_reading') {
       const sysNum = Number(systolic);
       const diaNum = Number(diastolic);
-      if (!systolic || !diastolic || Number.isNaN(sysNum) || Number.isNaN(diaNum)) {
-        setFormError('Enter both top (systolic) and bottom (diastolic) blood pressure numbers.');
+      if (
+        !systolic ||
+        !diastolic ||
+        !Number.isInteger(sysNum) ||
+        !Number.isInteger(diaNum) ||
+        sysNum < 50 ||
+        sysNum > 260 ||
+        diaNum < 30 ||
+        diaNum > 160 ||
+        sysNum <= diaNum
+      ) {
+        setFormError(
+          'Enter realistic whole blood pressure numbers (top 50–260, bottom 30–160, with top higher than bottom).'
+        );
         return;
       }
-      const computedLabel = label.trim() || `Home BP ${sysNum}/${diaNum} mmHg`;
       createItem.mutate(
         {
           category,
-          label: computedLabel,
+          label: `Home BP ${sysNum}/${diaNum} mmHg`,
           structured_data: { systolic: sysNum, diastolic: diaNum },
           notes: notes.trim(),
           is_active: true,
@@ -132,8 +148,13 @@ export function AddHistoryDrawer({
     const structured: Record<string, unknown> = {};
     if (category === 'medicine') {
       structured.medicine_name = label.trim().split(/\s+/)[0];
-      if (doseMg.trim() && !Number.isNaN(Number(doseMg))) {
-        structured.dose_mg = Number(doseMg);
+      if (doseMg.trim()) {
+        const parsedDose = Number(doseMg);
+        if (!Number.isFinite(parsedDose) || parsedDose <= 0) {
+          setFormError('Enter a positive dose in mg, or leave it blank.');
+          return;
+        }
+        structured.dose_mg = parsedDose;
       }
     }
 
