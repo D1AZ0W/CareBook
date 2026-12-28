@@ -5,6 +5,7 @@ import {
   Outlet,
 } from '@tanstack/react-router';
 import { AppShell } from '@/components/layout/AppShell';
+import { LiveChecksProvider } from '@/components/safety/LiveChecksContext';
 import { AskPage } from '@/routes/AskPage';
 import { DocumentDetailPage } from '@/routes/DocumentDetailPage';
 import { DocumentsPage } from '@/routes/DocumentsPage';
@@ -14,9 +15,11 @@ import { StoryPage } from '@/routes/StoryPage';
 
 const rootRoute = createRootRoute({
   component: () => (
-    <AppShell>
-      <Outlet />
-    </AppShell>
+    <LiveChecksProvider>
+      <AppShell>
+        <Outlet />
+      </AppShell>
+    </LiveChecksProvider>
   ),
 });
 

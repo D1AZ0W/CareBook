@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useRouterState } from '@tanstack/react-router';
 import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 import { conflictsQueryOptions } from '@/api/queries';
 import { ConflictCard } from '@/components/safety/ConflictCard';
@@ -16,9 +17,14 @@ const SEVERITY_ORDER = { urgent: 0, amber: 1, info: 2 } as const;
 
 export function LiveChecksProvider({ children }: { children: ReactNode }) {
   const [isOpen, setIsOpen] = useState(false);
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
 
   const openChecks = useCallback(() => setIsOpen(true), []);
   const closeChecks = useCallback(() => setIsOpen(false), []);
+
+  useEffect(() => {
+    setIsOpen(false);
+  }, [pathname]);
 
   return (
     <LiveChecksContext.Provider value={{ isOpen, openChecks, closeChecks }}>
