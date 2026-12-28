@@ -12,7 +12,11 @@ _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNO
 
 
 class OllamaUnavailableError(Exception):
-    """Raised when local Ollama is unreachable, disallowed, timed out, or returns invalid JSON."""
+    """Raised when local Ollama is unreachable, disallowed, timed out, or returned an HTTP error."""
+
+
+class OllamaFormatError(OllamaUnavailableError):
+    """Raised when Ollama responded, but output failed JSON or schema validation."""
 
 
 def _ensure_local_url(base_url: str) -> str:
@@ -106,7 +110,7 @@ async def chat_json[T: BaseModel](
             content = str((data.get("message") or {}).get("content") or "").strip()
             if not content:
                 if attempt == 1:
-                    raise OllamaUnavailableError("Ollama returned empty content.")
+                    raise OllamaFormatError("Ollama returned empty content.")
                 messages.append(
                     {
                         "role": "user",
@@ -121,7 +125,7 @@ async def chat_json[T: BaseModel](
                 return schema_model.model_validate(parsed)
             except (json.JSONDecodeError, ValidationError) as exc:
                 if attempt == 1:
-                    raise OllamaUnavailableError(
+                    raise OllamaFormatError(
                         f"Ollama returned invalid structured JSON: {exc}"
                     ) from exc
                 messages.append({"role": "assistant", "content": content})
@@ -132,4 +136,4 @@ async def chat_json[T: BaseModel](
                     }
                 )
 
-    raise OllamaUnavailableError("Ollama failed to produce valid JSON.")
+    raise OllamaFormatError("Ollama failed to produce valid JSON.")

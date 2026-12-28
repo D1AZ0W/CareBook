@@ -3,7 +3,8 @@ from datetime import date
 import pytest
 
 from app.ai import ollama_client, services
-from app.ai.ollama_client import OllamaUnavailableError
+from app.ai.ollama_client import OllamaFormatError, OllamaUnavailableError
+from app.db import sanitize_fts5_query
 from app.models import LEAFLET_DISCLAIMER, OllamaStatus
 
 
@@ -378,3 +379,67 @@ def test_daughter_context_uses_configured_reference_date(seeded_conn, test_setti
     assert "28 Dec 2026" not in fallback_text
     assert "15" in allowed
     assert "2027" in allowed
+
+
+@pytest.mark.parametrize(
+    "greeting",
+    ["hi", "Hello!", "namaste", "thanks", "Good morning", "help"],
+)
+def test_ask_handles_greetings_and_help_without_fts_or_ollama(
+    client, monkeypatch, greeting: str
+) -> None:
+    calls = {"count": 0}
+
+    async def fail_if_called(*_args, **_kwargs):
+        calls["count"] += 1
+        raise AssertionError("Ollama must not be called for greetings/thanks/help")
+
+    monkeypatch.setattr(services, "chat_json", fail_if_called)
+    resp = client.post("/api/v1/ai/ask", json={"question": greeting})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert calls["count"] == 0
+    assert data["citations"] == []
+    assert data["used_fallback"] is False
+    assert data["is_uncertain"] is False
+    assert data["fallback_reason"] is None
+    assert "maya" in data["answer"].lower() or "carebook" in data["answer"].lower()
+
+
+def test_short_fts5_tokens_do_not_prefix_match_and_format_errors_are_labeled(
+    seeded_conn, client, monkeypatch
+) -> None:
+    # Short token "hi" must not become "hi*" and must not match "high blood pressure"
+    hi_query = sanitize_fts5_query("hi")
+    assert hi_query == '"hi"'
+    rows = seeded_conn.execute(
+        "SELECT document_id FROM document_chunks_fts WHERE document_chunks_fts MATCH ?",
+        (hi_query,),
+    ).fetchall()
+    assert rows == []
+    assert sanitize_fts5_query("metformin") == '"metformin"*'
+
+    # Short or malformed model output gets validation_fallback, never offline_fallback
+    async def too_short(*_args, schema_model, **_kwargs):
+        return schema_model(answer="Yes.", cited_ids=["doc:10"])
+
+    monkeypatch.setattr(services, "chat_json", too_short)
+    r_short = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "How did my blood sugar improve in 2026?"},
+    )
+    assert r_short.status_code == 200
+    assert r_short.json()["used_fallback"] is True
+    assert r_short.json()["fallback_reason"] == "validation_fallback"
+
+    async def bad_json(*_args, **_kwargs):
+        raise OllamaFormatError("Invalid JSON")
+
+    monkeypatch.setattr(services, "chat_json", bad_json)
+    r_bad = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "How did my blood sugar improve in 2026?"},
+    )
+    assert r_bad.status_code == 200
+    assert r_bad.json()["used_fallback"] is True
+    assert r_bad.json()["fallback_reason"] == "validation_fallback"

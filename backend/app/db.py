@@ -224,12 +224,12 @@ def init_schema(conn: sqlite3.Connection) -> None:
 
 
 def sanitize_fts5_query(raw: str) -> str:
-    """Turn arbitrary user input into safe quoted FTS5 prefix terms."""
+    """Turn arbitrary user input into safe quoted FTS5 terms (prefix wildcard only for 4+ chars)."""
     tokens = re.findall(r"[A-Za-z0-9]+(?:\.[0-9]+)?", raw)
     cleaned = [tok for tok in tokens if tok]
     if not cleaned:
         return ""
-    return " ".join(f'"{tok}"*' for tok in cleaned)
+    return " ".join(f'"{tok}"*' if len(tok) >= 4 else f'"{tok}"' for tok in cleaned)
 
 
 def get_db(settings: SettingsDep) -> Iterator[sqlite3.Connection]:

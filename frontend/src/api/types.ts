@@ -404,7 +404,7 @@ export interface DemoResetResponse {
 }
 
 export type AiSourceType = 'document' | 'leaflet' | 'my_history';
-export type AskFallbackReason = 'safety_gate' | 'offline_fallback';
+export type AskFallbackReason = 'safety_gate' | 'offline_fallback' | 'validation_fallback';
 export type DaughterTopic =
   | 'overall_progress'
   | 'lifestyle_wins'

@@ -417,7 +417,7 @@ class DemoResetResponse(BaseModel):
 
 
 AiSourceType = Literal["document", "leaflet", "my_history"]
-AskFallbackReason = Literal["safety_gate", "offline_fallback"]
+AskFallbackReason = Literal["safety_gate", "offline_fallback", "validation_fallback"]
 DaughterTopic = Literal[
     "overall_progress",
     "lifestyle_wins",

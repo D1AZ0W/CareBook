@@ -454,7 +454,7 @@ def retrieve_evidence(
 
     or_tokens = [tok for tok in search_terms[:8] if tok]
     if or_tokens:
-        or_expr = " OR ".join(f'"{tok}"*' for tok in or_tokens)
+        or_expr = " OR ".join(f'"{tok}"*' if len(tok) >= 4 else f'"{tok}"' for tok in or_tokens)
         candidate_rows.extend(_run_fts(or_expr, limit=10))
 
     for row in candidate_rows:

@@ -68,12 +68,19 @@ function pairMessagesToTurns(messages: ChatMessageOut[]): QATurn[] {
 
 function getModeBadge(answer: ChatMessageOut, ollamaReady: boolean) {
   if (answer.is_uncertain) return null;
+  if (!answer.used_fallback && answer.citations.length === 0) return null;
   if (
     answer.fallback_reason === 'safety_gate' ||
     (!answer.fallback_reason && answer.used_fallback && answer.defer_to_doctor && ollamaReady)
   ) {
     return {
       label: 'Safety check · Verified records',
+      className: 'bg-mint-tint text-teal-brand',
+    };
+  }
+  if (answer.fallback_reason === 'validation_fallback') {
+    return {
+      label: 'Verified records',
       className: 'bg-mint-tint text-teal-brand',
     };
   }

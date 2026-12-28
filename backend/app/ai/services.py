@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, field_validator
 
-from app.ai.ollama_client import OllamaUnavailableError, chat_json
+from app.ai.ollama_client import OllamaFormatError, OllamaUnavailableError, chat_json
 from app.ai.retrieval import RetrievedEvidence, retrieve_evidence
 from app.config import Settings
 from app.models import (
@@ -292,6 +292,65 @@ def _resolve_citations(cited_ids: list[str], evidence: RetrievedEvidence) -> lis
     return resolved
 
 
+_GREETING_PHRASES = {
+    "hi",
+    "hello",
+    "hey",
+    "hii",
+    "hiii",
+    "namaste",
+    "good morning",
+    "good afternoon",
+    "good evening",
+    "hi there",
+    "hello there",
+    "hey there",
+    "hi carebook",
+    "hello carebook",
+    "hey carebook",
+    "namaste carebook",
+}
+_THANKS_PHRASES = {
+    "thanks",
+    "thank you",
+    "thank you so much",
+    "thanks a lot",
+    "ty",
+    "dhanyavaad",
+    "dhanyawad",
+    "ok thanks",
+    "okay thanks",
+}
+_HELP_PHRASES = {
+    "help",
+    "what can you do",
+    "how do i use this",
+    "how does this work",
+    "who are you",
+}
+
+
+def match_conversational_reply(question: str) -> str | None:
+    normalized = " ".join(re.sub(r"[^a-z0-9\s]", " ", question.lower()).split())
+    if normalized in _GREETING_PHRASES:
+        return (
+            "Hello Maya! You can ask me about your 2026 test results, medicine strips, "
+            "clinic visits, or what to ask Dr. A. Sample on 9 February."
+        )
+    if normalized in _THANKS_PHRASES:
+        return (
+            "You're welcome, Maya! Feel free to ask anytime about your 2026 health story, "
+            "medicine strips, or your 9 February questions."
+        )
+    if normalized in _HELP_PHRASES:
+        return (
+            "I'm CareBook, your calm offline guide to your 10 medical documents and My History. "
+            "Try asking about your 2026 test results, medicine strips, allergies, July hospital "
+            "stay, or what to ask Dr. A. Sample on 9 February."
+        )
+    return None
+
+
 async def ask_carebook(
     conn: sqlite3.Connection,
     settings: Settings,
@@ -300,6 +359,33 @@ async def ask_carebook(
     question = payload.question.strip()
     session_id = payload.session_id or "default"
     _persist_message(conn, session_id=session_id, role="user", content=question, citations=[])
+
+    # Conversational gate: respond warmly to greetings, thanks, or help before FTS5 / Ollama
+    if conv_reply := match_conversational_reply(question):
+        msg_id, created_at = _persist_message(
+            conn,
+            session_id=session_id,
+            role="assistant",
+            content=conv_reply,
+            citations=[],
+            is_uncertain=False,
+            defer_to_doctor=False,
+            suggested_doctor_question=None,
+            used_fallback=False,
+            fallback_reason=None,
+        )
+        return AskResponse(
+            id=msg_id,
+            answer=conv_reply,
+            citations=[],
+            is_uncertain=False,
+            defer_to_doctor=False,
+            suggested_doctor_question=None,
+            source_rule_code=None,
+            used_fallback=False,
+            fallback_reason=None,
+            created_at=created_at,
+        )
 
     defer = is_clinical_decision_question(question)
     evidence = retrieve_evidence(conn, settings, question, focus_doc_id=payload.focus_doc_id)
@@ -385,7 +471,7 @@ async def ask_carebook(
         )
         answer = re.sub(r"\[(?:doc|hist|leaflet):\d+\]\s*", "", llm.answer).strip()
         if len(answer) < 25:
-            raise OllamaUnavailableError("Answer too short.")
+            raise OllamaFormatError("Answer too short.")
         citations = _resolve_citations(llm.cited_ids, evidence)
         if not suggested_question and llm.suggested_doctor_question:
             suggested_question = llm.suggested_doctor_question.strip() or None
@@ -411,6 +497,13 @@ async def ask_carebook(
                     "Only Dr. A. Sample can confirm which medicine or dose to take — please do not "
                     f"change doses on your own. {answer}"
                 )
+    except OllamaFormatError:
+        used_fallback = True
+        fallback_reason = "validation_fallback"
+        citations = _resolve_citations([], evidence)
+        answer = _build_ask_fallback(
+            evidence, defer_to_doctor=defer, suggested_question=suggested_question
+        )
     except OllamaUnavailableError:
         used_fallback = True
         fallback_reason = "offline_fallback"
