@@ -62,6 +62,7 @@ export function StoryPage() {
   const allMetrics = trendsQuery.data?.metrics ?? story.headline_metrics;
   const visibleMetrics = showAllMetrics ? allMetrics : story.headline_metrics;
   const urgentConflicts = story.top_conflicts.filter((c) => c.severity === 'urgent');
+  const nonUrgentConflicts = story.top_conflicts.filter((c) => c.severity !== 'urgent');
   const duePreventiveCount = story.preventive_items.filter((i) => i.status !== 'up_to_date').length;
 
   const tiles: {
@@ -70,7 +71,7 @@ export function StoryPage() {
     subtitle: string;
     count: number;
     icon: typeof TrendingUp;
-    tone: 'teal' | 'amber';
+    tone: 'teal' | 'amber' | 'urgent';
   }[] = [
     {
       key: 'progress',
@@ -83,10 +84,20 @@ export function StoryPage() {
     {
       key: 'checks',
       label: 'To check',
-      subtitle: story.top_conflicts.length > 0 ? 'Before 9 Feb' : 'All clear',
+      subtitle:
+        urgentConflicts.length > 0
+          ? `${urgentConflicts.length} urgent above`
+          : story.top_conflicts.length > 0
+            ? 'Before 9 Feb'
+            : 'All clear',
       count: story.top_conflicts.length,
       icon: AlertTriangle,
-      tone: story.top_conflicts.length > 0 ? 'amber' : 'teal',
+      tone:
+        urgentConflicts.length > 0
+          ? 'urgent'
+          : story.top_conflicts.length > 0
+            ? 'amber'
+            : 'teal',
     },
     {
       key: 'preventive',
@@ -199,6 +210,7 @@ export function StoryPage() {
       >
         {tiles.map(({ key, label, subtitle, count, icon: Icon, tone }) => {
           const selected = activeSection === key;
+          const isUrgent = tone === 'urgent';
           const isAmber = tone === 'amber';
           return (
             <button
@@ -212,10 +224,14 @@ export function StoryPage() {
               onClick={() => setActiveSection(key)}
               className={`story-tile flex min-h-[82px] flex-col justify-between rounded-2xl border p-3.5 text-left ${
                 selected
-                  ? isAmber
-                    ? 'border-amber-notice/50 bg-amber-soft/75 text-ink'
-                    : 'border-teal-brand/45 bg-mint-tint text-ink'
-                  : 'border-border-soft bg-paper-surface text-ink hover:border-teal-brand/30 hover:bg-paper'
+                  ? isUrgent
+                    ? 'border-urgent-ink/45 bg-urgent-soft text-ink'
+                    : isAmber
+                      ? 'border-amber-notice/50 bg-amber-soft/75 text-ink'
+                      : 'border-teal-brand/45 bg-mint-tint text-ink'
+                  : isUrgent
+                    ? 'border-urgent-ink/30 bg-urgent-soft/55 text-ink hover:border-urgent-ink/50'
+                    : 'border-border-soft bg-paper-surface text-ink hover:border-teal-brand/30 hover:bg-paper'
               }`}
             >
               <div className="flex items-start justify-between gap-2">
@@ -223,23 +239,29 @@ export function StoryPage() {
                   aria-hidden="true"
                   className={`story-tile-icon inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
                     selected
-                      ? isAmber
-                        ? 'bg-amber-notice text-white'
-                        : 'bg-teal-brand text-white'
-                      : isAmber
-                        ? 'bg-amber-soft text-amber-ink'
-                        : 'bg-mint-tint text-teal-brand'
+                      ? isUrgent
+                        ? 'bg-urgent-ink text-white'
+                        : isAmber
+                          ? 'bg-amber-notice text-white'
+                          : 'bg-teal-brand text-white'
+                      : isUrgent
+                        ? 'bg-urgent-ink/15 text-urgent-ink'
+                        : isAmber
+                          ? 'bg-amber-soft text-amber-ink'
+                          : 'bg-mint-tint text-teal-brand'
                   }`}
                 >
                   <Icon className="h-4.5 w-4.5" />
                 </span>
                 <span
                   className={`tabular-nums rounded-full px-2 py-0.5 text-xs font-semibold ${
-                    isAmber
-                      ? 'bg-amber-soft text-amber-ink'
-                      : selected
-                        ? 'bg-paper-surface text-teal-brand'
-                        : 'bg-paper text-muted'
+                    isUrgent
+                      ? 'bg-urgent-ink text-white'
+                      : isAmber
+                        ? 'bg-amber-soft text-amber-ink'
+                        : selected
+                          ? 'bg-paper-surface text-teal-brand'
+                          : 'bg-paper text-muted'
                   }`}
                 >
                   {count}
@@ -255,7 +277,9 @@ export function StoryPage() {
 
               <span
                 aria-hidden="true"
-                className={`story-tile-bar ${isAmber ? 'bg-amber-notice' : 'bg-teal-brand'}`}
+                className={`story-tile-bar ${
+                  isUrgent ? 'bg-urgent-ink' : isAmber ? 'bg-amber-notice' : 'bg-teal-brand'
+                }`}
               />
             </button>
           );
@@ -312,16 +336,26 @@ export function StoryPage() {
               </Link>
             </div>
 
-            {story.top_conflicts.length === 0 ? (
-              <div className="rounded-2xl border border-teal-brand/20 bg-mint-tint p-5 text-sm text-ink">
-                <p className="font-semibold text-teal-brand">All clear</p>
-                <p className="mt-1 text-ink/85">
-                  Nothing needs checking before 9 February right now.
-                </p>
-              </div>
+            {urgentConflicts.length > 0 ? (
+              <p className="rounded-xl border border-urgent-ink/25 bg-urgent-soft px-3.5 py-2.5 text-sm font-medium text-urgent-ink">
+                {urgentConflicts.length === 1
+                  ? 'Urgent safety alert pinned above.'
+                  : `${urgentConflicts.length} urgent safety alerts pinned above.`}
+              </p>
+            ) : null}
+
+            {nonUrgentConflicts.length === 0 ? (
+              urgentConflicts.length === 0 ? (
+                <div className="rounded-2xl border border-teal-brand/20 bg-mint-tint p-5 text-sm text-ink">
+                  <p className="font-semibold text-teal-brand">All clear</p>
+                  <p className="mt-1 text-ink/85">
+                    Nothing needs checking before 9 February right now.
+                  </p>
+                </div>
+              ) : null
             ) : (
               <div className="story-stagger space-y-3">
-                {story.top_conflicts.map((conflict, idx) => (
+                {nonUrgentConflicts.map((conflict, idx) => (
                   <ConflictCard key={getConflictKey(conflict, idx)} conflict={conflict} />
                 ))}
               </div>

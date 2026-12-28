@@ -4,6 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 
+from app.config import SettingsDep
 from app.db import DbDep, sanitize_fts5_query
 from app.models import (
     DocumentChunk,
@@ -46,6 +47,7 @@ def _row_to_summary(
 @router.get("")
 def list_documents(
     conn: DbDep,
+    settings: SettingsDep,
     q: Annotated[str | None, Query(max_length=200)] = None,
     doc_type: Annotated[str | None, Query(max_length=60)] = None,
     provenance_lane: Annotated[str | None, Query(max_length=40)] = None,
@@ -75,12 +77,12 @@ def list_documents(
                 bm25(document_chunks_fts) AS rank
             FROM document_chunks_fts
             JOIN documents d ON d.id = document_chunks_fts.document_id
-            LEFT JOIN document_ai_explanations e ON e.document_id = d.id
+            LEFT JOIN document_ai_explanations e ON e.document_id = d.id AND e.model = ?
             WHERE document_chunks_fts MATCH ?
             {where_extra}
             ORDER BY rank ASC, d.doc_date ASC
         """
-        rows = conn.execute(sql, [fts_query, *params]).fetchall()
+        rows = conn.execute(sql, [settings.ollama_model, fts_query, *params]).fetchall()
         seen: set[int] = set()
         items: list[DocumentSummary] = []
         for row in rows:
@@ -102,26 +104,26 @@ def list_documents(
         f"""
         SELECT d.*, CASE WHEN e.document_id IS NOT NULL THEN 1 ELSE 0 END AS has_ai_explanation
         FROM documents d
-        LEFT JOIN document_ai_explanations e ON e.document_id = d.id
+        LEFT JOIN document_ai_explanations e ON e.document_id = d.id AND e.model = ?
         {where_clause}
         ORDER BY d.doc_date ASC, d.doc_number ASC
         """,
-        params,
+        [settings.ollama_model, *params],
     ).fetchall()
     items = [_row_to_summary(row) for row in rows]
     return DocumentSearchResponse(query=None, total=len(items), items=items)
 
 
 @router.get("/{doc_id}")
-def get_document(doc_id: int, conn: DbDep) -> DocumentDetail:
+def get_document(doc_id: int, conn: DbDep, settings: SettingsDep) -> DocumentDetail:
     row = conn.execute(
         """
         SELECT d.*, CASE WHEN e.document_id IS NOT NULL THEN 1 ELSE 0 END AS has_ai_explanation
         FROM documents d
-        LEFT JOIN document_ai_explanations e ON e.document_id = d.id
+        LEFT JOIN document_ai_explanations e ON e.document_id = d.id AND e.model = ?
         WHERE d.id = ?
         """,
-        (doc_id,),
+        (settings.ollama_model, doc_id),
     ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Document not found")

@@ -222,6 +222,10 @@ CONCEPT_KEYWORDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
             "strips",
             "tablet",
             "tablets",
+            "pill",
+            "pills",
+            "medication",
+            "medications",
             "prescription",
             "metformin",
             "losartan",
@@ -389,7 +393,7 @@ def retrieve_evidence(
     unmatched_specific = [
         t for t in dict.fromkeys(specific_terms) if not _term_in_corpus(t, corpus)
     ]
-    if len(unmatched_specific) >= 2:
+    if not matched_concepts and len(unmatched_specific) >= 2:
         return RetrievedEvidence(has_evidence=False)
 
     # Check single unmatched noun when no concept matched at all (e.g. "thyroid? no, X")
@@ -402,7 +406,7 @@ def retrieve_evidence(
         return RetrievedEvidence(has_evidence=False)
 
     evidence = RetrievedEvidence(has_evidence=False)
-    mentions_metformin = "metformin" in raw_tokens or "500" in raw_tokens or "1000" in raw_tokens
+    mentions_metformin = "metformin" in raw_tokens or ("500" in raw_tokens and "1000" in raw_tokens)
 
     # 1. Lane 1 FTS5 chunk retrieval (capped at 2 chunks for fast CPU/8 GB RAM inference)
     selected_chunks: list[sqlite3.Row] = []
@@ -518,7 +522,7 @@ def retrieve_evidence(
             line = f"[{cite_id}] {title} ({doc_date}): {quote}"
             _register_citation(evidence, cite_id, citation, line, "document")
 
-    # 2. Lane 2 My History retrieval (cap at 6 items)
+    # 2. Lane 2 My History retrieval (cap at 2 items)
     history_rows = conn.execute(
         "SELECT * FROM patient_history_items WHERE is_active = 1 ORDER BY id DESC"
     ).fetchall()
@@ -631,9 +635,7 @@ def retrieve_evidence(
         )
 
     for alert in conflicts.items:
-        if alert.rule_code == "DOC_METFORMIN_DOSE_CONFLICT" and (
-            mentions_metformin or "medicines" in matched_concepts
-        ):
+        if alert.rule_code == "DOC_METFORMIN_DOSE_CONFLICT" and mentions_metformin:
             evidence.matched_rule_code = alert.rule_code
             evidence.matched_suggested_question = alert.suggested_question
             evidence.verified_facts_lines.append(f"- Safety note: {alert.title}")

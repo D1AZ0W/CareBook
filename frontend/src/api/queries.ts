@@ -168,7 +168,8 @@ export const documentExplanationQueryOptions = (docId: number) =>
         body: JSON.stringify({ regenerate: false }),
       }),
     enabled: docId > 0,
-    staleTime: Infinity,
+    retry: 0,
+    staleTime: (query) => (query.state.data?.used_fallback ? 0 : Infinity),
   });
 
 function invalidateClinicalState(qc: ReturnType<typeof useQueryClient>) {

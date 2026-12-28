@@ -155,6 +155,10 @@ def test_ask_clinical_decision_defers_and_blocks_unsafe_llm_dosing(client, monke
         10,
     }
 
+    # Verify fallback_reason persists and reloads via GET /api/v1/ai/chat
+    reloaded = client.get("/api/v1/ai/chat").json()["items"]
+    assert reloaded[-1]["fallback_reason"] == "safety_gate"
+
     # Case 2: Model complies safely -> keeps grounded response and deferral badge
     async def safe_llm(*_args, schema_model, **_kwargs):
         return schema_model(
@@ -331,3 +335,46 @@ def test_graceful_fallback_when_ollama_unreachable(client, monkeypatch) -> None:
 
     # Confirm helper sanity with reference date constants
     assert (date(2027, 2, 9) - date(2026, 12, 28)).days == 43
+
+
+def test_azithromycin_500mg_does_not_hijack_metformin_and_synonyms_retrieve(
+    client, monkeypatch
+) -> None:
+    async def safe_reply(*_args, schema_model, **_kwargs):
+        return schema_model(
+            answer=(
+                "Your July hospital discharge summary notes Azithromycin 500 mg was a 3-day "
+                "short course. Ask Dr. A. Sample if you have leftover tablets."
+            ),
+            cited_ids=["doc:7"],
+        )
+
+    monkeypatch.setattr(services, "chat_json", safe_reply)
+    az_resp = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Should I finish my Azithromycin 500 mg strip?"},
+    )
+    assert az_resp.status_code == 200
+    az_data = az_resp.json()
+    assert az_data["source_rule_code"] != "DOC_METFORMIN_DOSE_CONFLICT"
+    assert any(c["doc_id"] == 7 for c in az_data["citations"])
+
+    syn_resp = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Why did my doctor switch pills?"},
+    )
+    assert syn_resp.status_code == 200
+    assert syn_resp.json()["is_uncertain"] is False
+
+
+def test_daughter_context_uses_configured_reference_date(seeded_conn, test_settings) -> None:
+    shifted = test_settings.model_copy(update={"reference_date": date(2027, 1, 15)})
+    facts_text, fallback_text, _citations, allowed = services._build_daughter_context(
+        seeded_conn, shifted, ["overall_progress", "medicines_and_feb_visit"], "warm_detailed"
+    )
+    assert "15 Jan 2027" in facts_text
+    assert "15 Jan 2027" in fallback_text
+    assert "28 Dec 2026" not in facts_text
+    assert "28 Dec 2026" not in fallback_text
+    assert "15" in allowed
+    assert "2027" in allowed

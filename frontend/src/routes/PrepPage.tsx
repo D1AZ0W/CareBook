@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   CalendarCheck,
@@ -65,12 +65,21 @@ export function PrepPage() {
 
   const prep = prepQuery.data;
   const latestDraft = latestDraftQuery.data;
+  const lastDraftIdRef = useRef<number | null | undefined>(undefined);
 
   useEffect(() => {
-    if (!latestDraft || draftDirty) return;
-    setTone(latestDraft.tone);
-    setTopics(latestDraft.topics);
-    setCustomDraft(latestDraft.draft_text);
+    if (!latestDraft) return;
+    const draftChanged =
+      lastDraftIdRef.current !== undefined && lastDraftIdRef.current !== latestDraft.id;
+    if (draftChanged || !draftDirty) {
+      setTone(latestDraft.tone);
+      setTopics(latestDraft.topics);
+      setCustomDraft(latestDraft.draft_text);
+      if (draftChanged) {
+        setDraftDirty(false);
+      }
+      lastDraftIdRef.current = latestDraft.id;
+    }
   }, [latestDraft, draftDirty]);
 
   function toggleTopic(key: DaughterTopic) {

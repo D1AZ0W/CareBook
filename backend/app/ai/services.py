@@ -580,7 +580,7 @@ async def explain_document(
             raise OllamaUnavailableError("Incomplete explanation fields.")
         if is_leaflet and "come first" not in meaning.lower():
             meaning = f"{meaning} {LEAFLET_DISCLAIMER}"
-        if contains_prescriptive_advice(llm.summary) or contains_prescriptive_advice(meaning):
+        if contains_prescriptive_advice(summary_text) or contains_prescriptive_advice(meaning):
             raise OllamaUnavailableError("Unsafe prescriptive advice filtered.")
 
         now = _utc_now()
@@ -595,7 +595,7 @@ async def explain_document(
                 (
                     doc_id,
                     settings.ollama_model,
-                    llm.summary.strip(),
+                    summary_text,
                     json.dumps(key_points),
                     meaning,
                     disclaimer,
@@ -607,7 +607,7 @@ async def explain_document(
             doc_title=doc_title,
             doc_date=doc_date,
             source_type=source_type,
-            summary=llm.summary.strip(),
+            summary=summary_text,
             key_points=key_points,
             what_this_means_for_you=meaning,
             disclaimer=disclaimer,
@@ -652,8 +652,9 @@ def _build_daughter_context(
     meds = reconcile_medicines(conn, settings.reference_date)
     prep = build_prep_summary(conn, settings.reference_date, settings.followup_date)
 
+    ref_label = f"{settings.reference_date.day} {settings.reference_date.strftime('%b %Y')}"
     fact_lines: list[str] = [
-        f"Reference date: {settings.reference_date.isoformat()} (28 Dec 2026)."
+        f"Reference date: {settings.reference_date.isoformat()} ({ref_label})."
     ]
     citations: list[AiCitation] = []
     seen_docs: set[int] = set()
@@ -678,9 +679,9 @@ def _build_daughter_context(
         )
 
     fallback_lines: list[str] = [
-        "Hi beta, here is a calm health update from my CareBook notes (28 Dec 2026):"
+        f"Hi beta, here is a calm health update from my CareBook notes ({ref_label}):"
         if tone == "warm_detailed"
-        else "Quick health update (28 Dec 2026):"
+        else f"Quick health update ({ref_label}):"
     ]
 
     if "overall_progress" in topics:
@@ -754,9 +755,10 @@ def _build_daughter_context(
         )
     facts_text = "\n".join(fact_lines)
     allowed = _extract_allowed_numbers(facts_text) | {
+        str(settings.reference_date.year),
+        str(settings.reference_date.day),
         "2026",
         "2027",
-        "28",
         "9",
         "10",
         "12",
