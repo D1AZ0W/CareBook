@@ -29,12 +29,40 @@ const storyRoute = createRoute({
   component: StoryPage,
 });
 
+export type HistoryFilterKey =
+  | 'all'
+  | 'strips'
+  | 'conditions'
+  | 'symptoms'
+  | 'allergies'
+  | 'bp'
+  | 'habits'
+  | 'family';
+
+const VALID_HISTORY_FILTERS = new Set<HistoryFilterKey>([
+  'all',
+  'strips',
+  'conditions',
+  'symptoms',
+  'allergies',
+  'bp',
+  'habits',
+  'family',
+]);
+
 const historyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/history',
-  validateSearch: (search: Record<string, unknown>) => {
+  validateSearch: (search: Record<string, unknown>): {
+    tab: 'medicines' | 'history';
+    filter?: HistoryFilterKey;
+  } => {
     const tab = search.tab === 'history' ? 'history' : 'medicines';
-    return { tab };
+    const rawFilter = typeof search.filter === 'string' ? search.filter : '';
+    const filter = VALID_HISTORY_FILTERS.has(rawFilter as HistoryFilterKey)
+      ? (rawFilter as HistoryFilterKey)
+      : undefined;
+    return filter ? { tab, filter } : { tab };
   },
   component: HistoryPage,
 });

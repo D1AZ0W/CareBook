@@ -4,12 +4,14 @@ import { Link, useRouterState } from '@tanstack/react-router';
 import {
   AlertTriangle,
   CalendarCheck,
+  ChevronRight,
   FileText,
   HeartPulse,
   MessageCircleQuestion,
   Pill,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   WifiOff,
 } from 'lucide-react';
@@ -17,6 +19,7 @@ import { getOllamaStatusLabel, isOllamaReady } from '@/api/aiHooks';
 import {
   conflictsQueryOptions,
   healthQueryOptions,
+  historyQueryOptions,
   prepQueryOptions,
   storyQueryOptions,
   useResetDemoData,
@@ -37,6 +40,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const healthQuery = useQuery(healthQueryOptions());
   const storyQuery = useQuery(storyQueryOptions());
+  const historyQuery = useQuery(historyQueryOptions());
   const conflictsQuery = useQuery(conflictsQueryOptions());
   const prepQuery = useQuery(prepQueryOptions());
   const resetDemo = useResetDemoData();
@@ -46,6 +50,37 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const ollamaReady = isOllamaReady(healthQuery.data?.ollama);
   const ollamaLabel = getOllamaStatusLabel(healthQuery.data?.ollama);
+
+  const recordAllergies = storyQuery.data?.allergies ?? [];
+  const activeHistoryAllergies = (historyQuery.data?.items ?? []).filter(
+    (item) => item.category === 'allergy' && item.is_active
+  );
+  const recordAllergyKeys = new Set(recordAllergies.map((a) => a.allergen.trim().toLowerCase()));
+  const extraHistoryAllergies = activeHistoryAllergies.filter(
+    (item) => !recordAllergyKeys.has(item.label.trim().toLowerCase())
+  );
+  const primaryRecordAllergy = recordAllergies[0] ?? null;
+  const hasAnyAllergy = Boolean(primaryRecordAllergy || activeHistoryAllergies.length > 0);
+  const allergyLoading = storyQuery.isLoading && !hasAnyAllergy;
+
+  let allergyTitle = 'No recorded allergies';
+  let allergySubtitle = 'Tap to review or add';
+  if (primaryRecordAllergy) {
+    const extraCount = recordAllergies.length - 1 + extraHistoryAllergies.length;
+    allergyTitle = `${primaryRecordAllergy.allergen} allergy${extraCount > 0 ? ` +${extraCount}` : ''}`;
+    const docWord = primaryRecordAllergy.documented_in_count === 1 ? 'record' : 'records';
+    const reactionText = primaryRecordAllergy.reaction
+      ? `${primaryRecordAllergy.reaction.charAt(0).toUpperCase()}${primaryRecordAllergy.reaction.slice(1)} · `
+      : '';
+    allergySubtitle = `${reactionText}noted in ${primaryRecordAllergy.documented_in_count} ${docWord}`;
+    if (extraHistoryAllergies.length > 0) {
+      allergySubtitle += ` · +${extraHistoryAllergies.length} in My History`;
+    }
+  } else if (activeHistoryAllergies.length > 0) {
+    const extraCount = activeHistoryAllergies.length - 1;
+    allergyTitle = `${activeHistoryAllergies[0].label} allergy${extraCount > 0 ? ` +${extraCount}` : ''}`;
+    allergySubtitle = 'In My History';
+  }
   const safetyConflicts = (conflictsQuery.data?.items ?? []).filter(
     (c) => c.category !== 'preventive'
   );
@@ -148,20 +183,48 @@ export function AppShell({ children }: { children: ReactNode }) {
           })}
         </nav>
 
-        <div className="space-y-3 border-t border-border-soft px-4 py-4">
-          <div className="rounded-xl border border-urgent-ink/20 bg-urgent-soft px-3 py-2.5">
-            <p className="flex items-center gap-1.5 text-xs font-semibold text-urgent-ink">
-              <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-              Penicillin allergy
-            </p>
-            <p className="mt-0.5 text-xs text-ink/80">Skin rash · noted in 6 records</p>
-          </div>
+        <div className="space-y-2.5 border-t border-border-soft px-4 py-4">
+          {allergyLoading ? (
+            <div className="h-13 animate-pulse rounded-xl bg-border-soft/50" aria-hidden="true" />
+          ) : (
+            <Link
+              to="/history"
+              search={{ tab: 'history', filter: 'allergies' }}
+              className={`pressable group flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 ${
+                hasAnyAllergy
+                  ? 'border-urgent-ink/20 bg-urgent-soft hover:border-urgent-ink/35'
+                  : 'border-border-soft bg-paper hover:border-teal-brand/35 hover:bg-mint-tint'
+              }`}
+            >
+              <div className="min-w-0">
+                <p
+                  className={`flex items-center gap-1.5 text-xs font-semibold ${
+                    hasAnyAllergy ? 'text-urgent-ink' : 'text-ink'
+                  }`}
+                >
+                  {hasAnyAllergy ? (
+                    <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <ShieldCheck className="h-4 w-4 shrink-0 text-teal-brand" aria-hidden="true" />
+                  )}
+                  <span className="truncate">{allergyTitle}</span>
+                </p>
+                <p className="mt-0.5 truncate text-xs text-ink/80">{allergySubtitle}</p>
+              </div>
+              <ChevronRight
+                className={`h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5 ${
+                  hasAnyAllergy ? 'text-urgent-ink/70' : 'text-muted'
+                }`}
+                aria-hidden="true"
+              />
+            </Link>
+          )}
 
           <div
-            className={`flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-2 text-[11px] font-medium ${
+            className={`mx-auto flex w-fit max-w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-medium ${
               ollamaReady
                 ? 'border border-teal-brand/20 bg-mint-tint text-teal-brand'
-                : 'bg-paper text-muted'
+                : 'border border-border-soft bg-paper text-muted'
             }`}
           >
             {ollamaReady ? (
@@ -169,15 +232,15 @@ export function AppShell({ children }: { children: ReactNode }) {
             ) : (
               <WifiOff className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
             )}
-            <span>{ollamaLabel}</span>
+            <span className="truncate">{ollamaLabel}</span>
           </div>
 
           <button
             type="button"
             onClick={() => setConfirmOpen(true)}
-            className="pressable flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-border-soft bg-paper px-3 py-2 text-sm font-medium text-ink hover:border-teal-brand/40 hover:bg-mint-tint"
+            className="pressable mx-auto flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-muted/80 hover:text-ink hover:underline"
           >
-            <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             Reset demo data
           </button>
         </div>

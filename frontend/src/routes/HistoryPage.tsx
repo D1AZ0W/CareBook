@@ -42,16 +42,7 @@ import { CitationQuoteRow, ProvenanceBadge } from '@/components/provenance/Prove
 import { ConflictCard, getConflictKey } from '@/components/safety/ConflictCard';
 import { useLiveChecks } from '@/components/safety/LiveChecksContext';
 import { formatClinicalDate } from '@/lib/format';
-
-type HistoryFilterKey =
-  | 'all'
-  | 'strips'
-  | 'conditions'
-  | 'symptoms'
-  | 'allergies'
-  | 'bp'
-  | 'habits'
-  | 'family';
+import type { HistoryFilterKey } from '@/router';
 
 const CATEGORY_LABELS: Record<HistoryCategory, string> = {
   medicine: 'Strip',
@@ -504,7 +495,7 @@ export function HistoryPage() {
   const { notify } = useToast();
   const { openChecks } = useLiveChecks();
 
-  const [historyFilter, setHistoryFilter] = useState<HistoryFilterKey>('all');
+  const historyFilter: HistoryFilterKey = search.filter ?? 'all';
   const [addDrawerOpen, setAddDrawerOpen] = useState(false);
   const [showOldStrips, setShowOldStrips] = useState(false);
   const [showHospitalVaccines, setShowHospitalVaccines] = useState(false);
@@ -551,7 +542,10 @@ export function HistoryPage() {
     : historyItems;
 
   function setTab(tab: 'medicines' | 'history') {
-    navigate({ search: { tab }, replace: true });
+    navigate({
+      search: { tab, filter: tab === 'history' ? search.filter : undefined },
+      replace: true,
+    });
   }
 
   function handleAddMetforminQuestion() {
@@ -898,7 +892,12 @@ export function HistoryPage() {
                   key={key}
                   type="button"
                   aria-pressed={selected}
-                  onClick={() => setHistoryFilter(key)}
+                  onClick={() =>
+                    navigate({
+                      search: { tab: 'history', filter: key === 'all' ? undefined : key },
+                      replace: true,
+                    })
+                  }
                   className={`pressable inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium ${
                     selected
                       ? 'border-teal-brand bg-teal-brand text-white'
