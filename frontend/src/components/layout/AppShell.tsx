@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useRouterState } from '@tanstack/react-router';
 import {
+  AlertTriangle,
   CalendarCheck,
   FileText,
   HeartPulse,
@@ -12,8 +13,15 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { getOllamaStatusLabel } from '@/api/aiHooks';
-import { healthQueryOptions, storyQueryOptions, useResetDemoData } from '@/api/queries';
+import {
+  conflictsQueryOptions,
+  healthQueryOptions,
+  prepQueryOptions,
+  storyQueryOptions,
+  useResetDemoData,
+} from '@/api/queries';
 import { useToast } from '@/components/layout/ToastContext';
+import { useLiveChecks } from '@/components/safety/LiveChecksContext';
 
 const NAV_ITEMS = [
   { to: '/' as const, label: 'My Story', icon: HeartPulse },
@@ -27,12 +35,22 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const healthQuery = useQuery(healthQueryOptions());
   const storyQuery = useQuery(storyQueryOptions());
+  const conflictsQuery = useQuery(conflictsQueryOptions());
+  const prepQuery = useQuery(prepQueryOptions());
   const resetDemo = useResetDemoData();
   const { notify } = useToast();
+  const { openChecks } = useLiveChecks();
   const [confirmOpen, setConfirmOpen] = useState(false);
 
-  const daysUntil = storyQuery.data?.days_until_visit ?? 43;
   const ollamaLabel = getOllamaStatusLabel(healthQuery.data?.ollama);
+  const safetyConflicts = (conflictsQuery.data?.items ?? []).filter(
+    (c) => c.category !== 'preventive'
+  );
+  const checksCount = safetyConflicts.length;
+  const hasUrgent = safetyConflicts.some((c) => c.severity === 'urgent');
+  const hasAmber = safetyConflicts.some((c) => c.severity === 'amber');
+  const questionsCount = prepQuery.data?.questions.length ?? 0;
+  const daysUntil = storyQuery.data?.days_until_visit ?? 43;
 
   useEffect(() => {
     if (!confirmOpen) return;
@@ -56,6 +74,18 @@ export function AppShell({ children }: { children: ReactNode }) {
       },
     });
   }
+
+  const checksPillStyle = hasUrgent
+    ? 'border-urgent-ink/30 bg-urgent-soft text-urgent-ink hover:bg-urgent-soft/80'
+    : hasAmber
+      ? 'border-amber-notice/35 bg-amber-soft/85 text-amber-ink hover:bg-amber-soft'
+      : 'border-teal-brand/20 bg-mint-tint text-teal-brand hover:bg-teal-brand/10';
+
+  const checksBadgeStyle = hasUrgent
+    ? 'bg-urgent-ink text-white'
+    : hasAmber
+      ? 'bg-amber-notice text-white'
+      : 'bg-teal-brand/15 text-teal-brand';
 
   return (
     <div className="min-h-dvh bg-paper text-ink lg:flex">
@@ -110,9 +140,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             <p className="mt-0.5 text-xs text-ink/80">Skin rash · noted in 6 records</p>
           </div>
 
-          <div className="flex items-center gap-2 rounded-xl bg-paper px-3 py-2 text-xs text-muted">
+          <div className="flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-paper px-3 py-2 text-xs font-medium text-muted">
             <WifiOff className="h-3.5 w-3.5 shrink-0 text-teal-brand" aria-hidden="true" />
-            <span className="min-w-0 truncate">{ollamaLabel}</span>
+            <span>{ollamaLabel}</span>
           </div>
 
           <button
@@ -128,29 +158,81 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
+        {/* Desktop Top Utility Bar */}
+        <header className="no-print sticky top-0 z-30 hidden items-center justify-between border-b border-border-soft/80 bg-paper/95 px-10 py-2.5 backdrop-blur-sm lg:flex">
+          <p className="tabular-nums text-xs font-medium text-muted">
+            Maya Example · SV-0001 · {daysUntil} days to 9 Feb
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={openChecks}
+              aria-label={`Open live checks (${checksCount})`}
+              className={`pressable inline-flex min-h-10 items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-semibold ${checksPillStyle}`}
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Checks</span>
+              <span
+                className={`tabular-nums inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-xs font-bold leading-none ${checksBadgeStyle}`}
+              >
+                {checksCount}
+              </span>
+            </button>
+            <Link
+              to="/prep"
+              className="pressable inline-flex min-h-10 items-center gap-2 rounded-full border border-teal-brand/25 bg-mint-tint px-3.5 py-1.5 text-sm font-semibold text-teal-brand hover:bg-teal-brand/10"
+            >
+              <CalendarCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>9 Feb</span>
+              <span className="tabular-nums inline-flex min-w-5 items-center justify-center rounded-full bg-teal-brand px-1.5 py-0.5 text-xs font-bold leading-none text-white">
+                {questionsCount}
+              </span>
+            </Link>
+          </div>
+        </header>
+
         {/* Mobile Sticky Header */}
-        <header className="no-print sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-border-soft bg-paper-surface/95 px-4 py-2.5 backdrop-blur-sm lg:hidden">
-          <Link to="/" className="pressable inline-flex items-center" translate="no">
+        <header className="no-print sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-border-soft bg-paper-surface/95 px-3 py-2 backdrop-blur-sm lg:hidden">
+          <Link to="/" className="pressable inline-flex shrink-0 items-center" translate="no">
             <img
               src="/carebook-logo.svg"
               alt="CareBook"
-              width={160}
-              height={34}
-              className="h-8.5 w-auto"
+              width={140}
+              height={30}
+              className="h-7.5 w-auto"
             />
           </Link>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={openChecks}
+              aria-label={`Open live checks (${checksCount})`}
+              className={`pressable inline-flex min-h-10 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold ${checksPillStyle}`}
+            >
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Checks</span>
+              <span
+                className={`tabular-nums inline-flex min-w-4.5 items-center justify-center rounded-full px-1 py-0.5 text-[11px] font-bold leading-none ${checksBadgeStyle}`}
+              >
+                {checksCount}
+              </span>
+            </button>
             <Link
               to="/prep"
-              className="pressable tabular-nums inline-flex min-h-9 items-center rounded-full bg-mint-tint px-3 py-1 text-xs font-semibold text-teal-brand"
+              aria-label={`9 Feb questions (${questionsCount})`}
+              className="pressable inline-flex min-h-10 items-center gap-1 rounded-full border border-teal-brand/25 bg-mint-tint px-2.5 py-1 text-xs font-semibold text-teal-brand"
             >
-              {daysUntil}d to 9 Feb
+              <CalendarCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>9 Feb</span>
+              <span className="tabular-nums inline-flex min-w-4.5 items-center justify-center rounded-full bg-teal-brand px-1 py-0.5 text-[11px] font-bold leading-none text-white">
+                {questionsCount}
+              </span>
             </Link>
             <button
               type="button"
               onClick={() => setConfirmOpen(true)}
               aria-label="Reset demo data"
-              className="pressable inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border-soft bg-paper text-ink hover:bg-mint-tint"
+              className="pressable inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border-soft bg-paper text-ink hover:bg-mint-tint"
             >
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -159,7 +241,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <main
           id="main-content"
-          className="mx-auto w-full max-w-5xl flex-1 px-4 pt-5 pb-28 sm:px-6 lg:px-10 lg:pt-8 lg:pb-12"
+          className="mx-auto w-full max-w-5xl flex-1 px-4 pt-5 pb-28 sm:px-6 lg:px-10 lg:pt-7 lg:pb-12"
         >
           {children}
         </main>

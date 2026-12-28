@@ -29,14 +29,14 @@ export interface DaughterUpdateRequest {
 }
 
 export function getOllamaStatusLabel(status?: OllamaStatus): string {
-  if (!status) return 'Checking offline helper…';
+  if (!status) return 'Checking…';
   if (status.reachable && status.model_available) {
-    return 'Private offline helper ready';
+    return 'Offline AI ready';
   }
   if (status.reachable && !status.model_available) {
-    return 'Offline helper needs setup';
+    return 'AI needs setup';
   }
-  return 'Working offline on this device';
+  return 'Working offline';
 }
 
 export function isDecisionQuestion(question: string): boolean {

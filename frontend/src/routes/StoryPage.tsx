@@ -114,7 +114,7 @@ export function StoryPage() {
             </h2>
             <Link
               to="/history"
-              search={{ tab: 'all' }}
+              search={{ tab: 'medicines' }}
               className="text-sm font-medium text-teal-brand hover:text-teal-brand-hover"
             >
               Review meds &amp; history

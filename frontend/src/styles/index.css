@@ -142,6 +142,17 @@ h3 {
   overscroll-behavior: contain;
 }
 
+.sheet-panel {
+  animation: slide-up-sheet 240ms var(--ease-out-fluid);
+  overscroll-behavior: contain;
+}
+
+@media (min-width: 640px) {
+  .sheet-panel {
+    animation: slide-in-right 260ms var(--ease-out-fluid);
+  }
+}
+
 @keyframes fade-in {
   from {
     opacity: 0;
@@ -159,6 +170,17 @@ h3 {
   to {
     opacity: 1;
     transform: translateX(0);
+  }
+}
+
+@keyframes slide-up-sheet {
+  from {
+    opacity: 0.7;
+    transform: translateY(32px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 

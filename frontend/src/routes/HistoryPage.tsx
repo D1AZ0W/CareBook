@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import {
@@ -7,19 +7,27 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  Footprints,
+  HeartPulse,
   Hospital,
+  LayoutGrid,
+  MoreHorizontal,
   Pencil,
+  Pill,
   Plus,
+  Stethoscope,
   Syringe,
+  Thermometer,
   Trash2,
+  Users,
 } from 'lucide-react';
 import {
   conflictsQueryOptions,
   historyQueryOptions,
   medicinesQueryOptions,
   useAddDoctorQuestion,
-  useCreateHistoryItem,
   useDeleteHistoryItem,
   useUpdateHistoryItem,
 } from '@/api/queries';
@@ -27,117 +35,451 @@ import type {
   HistoryCategory,
   HistoryItemOut,
   MedicineStripItem,
-  QuickPreset,
 } from '@/api/types';
+import { AddHistoryDrawer } from '@/components/history/AddHistoryDrawer';
 import { useToast } from '@/components/layout/ToastContext';
 import { CitationQuoteRow, ProvenanceBadge } from '@/components/provenance/ProvenanceBadge';
 import { ConflictCard } from '@/components/safety/ConflictCard';
+import { useLiveChecks } from '@/components/safety/LiveChecksContext';
 import { formatClinicalDate } from '@/lib/format';
 
+type HistoryFilterKey =
+  | 'all'
+  | 'strips'
+  | 'conditions'
+  | 'symptoms'
+  | 'allergies'
+  | 'bp'
+  | 'habits'
+  | 'family';
+
 const CATEGORY_LABELS: Record<HistoryCategory, string> = {
-  medicine: 'Home medicine strip',
+  medicine: 'Strip',
   symptom: 'Symptom',
-  bp_reading: 'Home blood pressure',
+  bp_reading: 'Blood pressure',
   allergy: 'Allergy',
-  condition: 'Health condition',
+  condition: 'Condition',
   past_illness: 'Past illness',
-  family_history: 'Family history',
-  habit: 'Daily habit',
+  family_history: 'Family',
+  habit: 'Habit',
 };
 
-function StripCard({
-  item,
-  tone,
-  onAddMetforminQuestion,
-  alreadyInQuestions,
-  isAdding,
-}: {
-  item: MedicineStripItem;
-  tone: 'active' | 'confirm' | 'stopped' | 'inpatient';
-  onAddMetforminQuestion?: () => void;
-  alreadyInQuestions?: boolean;
-  isAdding?: boolean;
-}) {
-  const styles = {
-    active: 'border-teal-brand/25 bg-mint-tint/70',
-    confirm: 'border-amber-notice/45 bg-amber-soft/75',
-    stopped: 'border-border-soft bg-paper-surface',
-    inpatient: 'border-border-soft bg-paper',
-  }[tone];
+const CATEGORY_ICONS: Record<HistoryCategory, typeof Pill> = {
+  medicine: Pill,
+  symptom: Thermometer,
+  bp_reading: HeartPulse,
+  allergy: AlertTriangle,
+  condition: Stethoscope,
+  past_illness: Hospital,
+  family_history: Users,
+  habit: Footprints,
+};
 
-  const pillStyle = {
-    active: 'bg-teal-brand text-white',
-    confirm: 'bg-amber-notice text-white',
-    stopped: 'bg-ink/10 text-ink',
-    inpatient: 'bg-leaflet-soft text-leaflet-ink',
-  }[tone];
+const FILTER_CHIPS: {
+  key: HistoryFilterKey;
+  label: string;
+  icon: typeof Pill;
+  categories?: HistoryCategory[];
+  defaultAddCategory: HistoryCategory;
+}[] = [
+  { key: 'all', label: 'All', icon: LayoutGrid, defaultAddCategory: 'medicine' },
+  {
+    key: 'strips',
+    label: 'Strips',
+    icon: Pill,
+    categories: ['medicine'],
+    defaultAddCategory: 'medicine',
+  },
+  {
+    key: 'conditions',
+    label: 'Conditions',
+    icon: Stethoscope,
+    categories: ['condition', 'past_illness'],
+    defaultAddCategory: 'condition',
+  },
+  {
+    key: 'symptoms',
+    label: 'Symptoms',
+    icon: Thermometer,
+    categories: ['symptom'],
+    defaultAddCategory: 'symptom',
+  },
+  {
+    key: 'allergies',
+    label: 'Allergies',
+    icon: AlertTriangle,
+    categories: ['allergy'],
+    defaultAddCategory: 'allergy',
+  },
+  {
+    key: 'bp',
+    label: 'BP',
+    icon: HeartPulse,
+    categories: ['bp_reading'],
+    defaultAddCategory: 'bp_reading',
+  },
+  {
+    key: 'habits',
+    label: 'Habits',
+    icon: Footprints,
+    categories: ['habit'],
+    defaultAddCategory: 'habit',
+  },
+  {
+    key: 'family',
+    label: 'Family',
+    icon: Users,
+    categories: ['family_history'],
+    defaultAddCategory: 'family_history',
+  },
+];
 
+function ActiveStripCard({ item }: { item: MedicineStripItem }) {
   return (
-    <article className={`rounded-2xl border p-4 sm:p-5 ${styles}`}>
+    <article className="flex flex-col rounded-2xl border border-teal-brand/25 bg-mint-tint/70 p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="text-lg font-semibold text-ink">
+          <h4 className="text-base font-semibold text-ink">
             {item.medicine_name}{' '}
-            {item.dose ? <span className="tabular-nums font-normal text-muted">({item.dose})</span> : null}
-          </h3>
+            {item.dose ? <span className="tabular-nums font-normal text-muted">{item.dose}</span> : null}
+          </h4>
           <p className="mt-0.5 text-sm text-muted">
             {[item.frequency, item.timing_note].filter(Boolean).join(' · ')}
           </p>
         </div>
-        <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${pillStyle}`}>
+        <span className="shrink-0 rounded-full bg-teal-brand px-2.5 py-0.5 text-xs font-semibold text-white">
+          {item.status_label}
+        </span>
+      </div>
+      <p className="mt-2.5 text-sm font-medium text-ink">{item.action_label}</p>
+      <div className="mt-2.5 flex flex-wrap gap-1.5">
+        {item.citations.map((cite, idx) => (
+          <ProvenanceBadge
+            key={`${item.medicine_name}-${idx}`}
+            lane={cite.lane}
+            docId={cite.doc_id}
+            docTitle={cite.doc_title}
+            docDate={cite.doc_date}
+            compact
+          />
+        ))}
+      </div>
+    </article>
+  );
+}
+
+function MetforminConfirmCard({
+  item,
+  alreadyInQuestions,
+  isAdding,
+  onAddQuestion,
+}: {
+  item: MedicineStripItem;
+  alreadyInQuestions: boolean;
+  isAdding: boolean;
+  onAddQuestion: () => void;
+}) {
+  const [showQuotes, setShowQuotes] = useState(false);
+
+  return (
+    <article className="rounded-2xl border border-amber-notice/45 bg-amber-soft/75 p-4 sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h4 className="text-base font-semibold text-ink sm:text-lg">
+            {item.medicine_name}{' '}
+            <span className="tabular-nums font-normal text-amber-ink">({item.dose})</span>
+          </h4>
+          <p className="mt-0.5 text-sm text-ink/80">
+            {item.frequency} · {item.timing_note}
+          </p>
+        </div>
+        <span className="shrink-0 rounded-full bg-amber-notice px-2.5 py-1 text-xs font-semibold text-white">
           {item.status_label}
         </span>
       </div>
 
-      <p className="mt-3 text-sm leading-relaxed text-ink/90 sm:text-base">{item.plain_note}</p>
-      <p className="mt-2 text-sm font-semibold text-ink">{item.action_label}</p>
+      <p className="mt-2.5 text-sm leading-relaxed text-ink/90 sm:text-base">{item.plain_note}</p>
 
-      {item.citations.length > 0 ? (
-        <div className="mt-3 space-y-2">
-          {tone === 'confirm' ? (
-            <div className="grid gap-2 sm:grid-cols-3">
-              {item.citations.map((cite, idx) => (
-                <CitationQuoteRow key={`${item.medicine_name}-${idx}`} citation={cite} />
-              ))}
-            </div>
-          ) : (
-            <div className="flex flex-wrap gap-1.5">
-              {item.citations.map((cite, idx) => (
-                <ProvenanceBadge
-                  key={`${item.medicine_name}-b-${idx}`}
-                  lane={cite.lane}
-                  docId={cite.doc_id}
-                  docTitle={cite.doc_title}
-                  docDate={cite.doc_date}
-                  compact
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      ) : null}
+      <div className="mt-3.5 flex flex-wrap items-center gap-2">
+        {alreadyInQuestions ? (
+          <span className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-teal-brand/25 bg-white/90 px-4 py-2 text-sm font-medium text-teal-brand">
+            <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+            In your 9 Feb questions
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={onAddQuestion}
+            disabled={isAdding}
+            className="pressable inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-brand px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-60"
+          >
+            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {isAdding ? 'Adding…' : 'Add to 9 Feb questions'}
+          </button>
+        )}
 
-      {onAddMetforminQuestion ? (
-        <div className="mt-4">
-          {alreadyInQuestions ? (
-            <span className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-teal-brand/25 bg-white/90 px-4 py-2 text-sm font-medium text-teal-brand">
-              <Check className="h-4 w-4" aria-hidden="true" />
-              In your 9 Feb questions
-            </span>
+        <button
+          type="button"
+          aria-expanded={showQuotes}
+          onClick={() => setShowQuotes((prev) => !prev)}
+          className="pressable inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-amber-notice/30 bg-white/80 px-3.5 py-2 text-sm font-medium text-ink hover:bg-white"
+        >
+          {showQuotes ? 'Hide record quotes' : `Show ${item.citations.length} record quotes`}
+          {showQuotes ? (
+            <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
           ) : (
-            <button
-              type="button"
-              onClick={onAddMetforminQuestion}
-              disabled={isAdding}
-              className="pressable inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-brand px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-60"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              {isAdding ? 'Adding…' : 'Add to 9 Feb questions'}
-            </button>
+            <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
           )}
+        </button>
+      </div>
+
+      {showQuotes ? (
+        <div className="mt-3 grid gap-2 sm:grid-cols-3">
+          {item.citations.map((cite, idx) => (
+            <CitationQuoteRow key={`met-${idx}`} citation={cite} />
+          ))}
         </div>
       ) : null}
     </article>
+  );
+}
+
+function HistoryRow({
+  item,
+  flagSeverity,
+  onOpenChecks,
+  onEditSave,
+  onToggleActive,
+  onRemove,
+}: {
+  item: HistoryItemOut;
+  flagSeverity: 'urgent' | 'amber' | null;
+  onOpenChecks: () => void;
+  onEditSave: (id: number, label: string, notes: string) => void;
+  onToggleActive: (item: HistoryItemOut) => void;
+  onRemove: (item: HistoryItemOut) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [editLabel, setEditLabel] = useState(item.label);
+  const [editNotes, setEditNotes] = useState(item.notes);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function onPointerDown(e: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setMenuOpen(false);
+    }
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
+
+  const Icon = CATEGORY_ICONS[item.category];
+
+  if (editing) {
+    return (
+      <li className="p-4">
+        <div className="space-y-2.5">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div>
+              <label htmlFor={`edit-label-${item.id}`} className="sr-only">
+                Entry title
+              </label>
+              <input
+                id={`edit-label-${item.id}`}
+                type="text"
+                value={editLabel}
+                onChange={(e) => setEditLabel(e.target.value)}
+                className="min-h-11 w-full rounded-xl border border-border-soft bg-paper px-3 py-2 text-ink"
+              />
+            </div>
+            <div>
+              <label htmlFor={`edit-notes-${item.id}`} className="sr-only">
+                Entry note
+              </label>
+              <input
+                id={`edit-notes-${item.id}`}
+                type="text"
+                value={editNotes}
+                onChange={(e) => setEditNotes(e.target.value)}
+                placeholder="Optional note…"
+                className="min-h-11 w-full rounded-xl border border-border-soft bg-paper px-3 py-2 text-ink"
+              />
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (!editLabel.trim()) return;
+                onEditSave(item.id, editLabel.trim(), editNotes.trim());
+                setEditing(false);
+              }}
+              className="pressable min-h-10 rounded-xl bg-teal-brand px-4 py-1.5 text-sm font-semibold text-white"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditLabel(item.label);
+                setEditNotes(item.notes);
+                setEditing(false);
+              }}
+              className="pressable min-h-10 rounded-xl border border-border-soft bg-paper px-4 py-1.5 text-sm font-medium text-ink"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </li>
+    );
+  }
+
+  return (
+    <li className={`px-4 py-3.5 ${item.is_active ? '' : 'bg-paper/70 opacity-70'}`}>
+      <div className="flex items-start gap-3">
+        <span
+          aria-hidden="true"
+          className={`mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+            flagSeverity === 'urgent'
+              ? 'bg-urgent-soft text-urgent-ink'
+              : flagSeverity === 'amber'
+                ? 'bg-amber-soft text-amber-ink'
+                : 'bg-history-soft text-history-ink'
+          }`}
+        >
+          <Icon className="h-4.5 w-4.5" />
+        </span>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <p
+              className={`text-base font-semibold leading-snug text-ink ${
+                item.is_active ? '' : 'line-through'
+              }`}
+            >
+              {item.label}
+            </p>
+            {flagSeverity ? (
+              <button
+                type="button"
+                onClick={onOpenChecks}
+                className={`pressable inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${
+                  flagSeverity === 'urgent'
+                    ? 'bg-urgent-soft text-urgent-ink'
+                    : 'bg-amber-soft text-amber-ink'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`h-2 w-2 rounded-full ${
+                    flagSeverity === 'urgent' ? 'bg-urgent-ink' : 'bg-amber-notice'
+                  }`}
+                />
+                {flagSeverity === 'urgent' ? 'Urgent check' : 'Check note'}
+              </button>
+            ) : null}
+          </div>
+
+          {item.notes ? (
+            <p className="mt-0.5 line-clamp-1 text-sm text-muted">{item.notes}</p>
+          ) : null}
+
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+            <span className="inline-flex items-center rounded-full bg-history-soft px-2 py-0.5 font-medium text-history-ink">
+              My History · {CATEGORY_LABELS[item.category]}
+            </span>
+            {item.recorded_date ? (
+              <span className="tabular-nums">{formatClinicalDate(item.recorded_date)}</span>
+            ) : null}
+            {!item.is_active ? <span className="font-medium text-muted">Inactive</span> : null}
+          </div>
+        </div>
+
+        <div className="relative flex shrink-0 items-center gap-1" ref={menuRef}>
+          <button
+            type="button"
+            onClick={() => {
+              setEditLabel(item.label);
+              setEditNotes(item.notes);
+              setEditing(true);
+            }}
+            aria-label={`Edit ${item.label}`}
+            className="pressable hidden min-h-10 items-center gap-1 rounded-xl border border-border-soft bg-paper px-3 py-1.5 text-xs font-medium text-ink hover:bg-mint-tint sm:inline-flex"
+          >
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            Edit
+          </button>
+
+          <button
+            type="button"
+            aria-label={`More actions for ${item.label}`}
+            aria-expanded={menuOpen}
+            aria-haspopup="menu"
+            onClick={() => setMenuOpen((prev) => !prev)}
+            className="pressable inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border-soft bg-paper text-ink hover:bg-mint-tint"
+          >
+            <MoreHorizontal className="h-4.5 w-4.5" aria-hidden="true" />
+          </button>
+
+          {menuOpen ? (
+            <div
+              role="menu"
+              className="absolute top-11 right-0 z-20 w-44 rounded-xl border border-border-soft bg-paper-surface p-1 shadow-lg"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setEditLabel(item.label);
+                  setEditNotes(item.notes);
+                  setEditing(true);
+                }}
+                className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-ink hover:bg-mint-tint"
+              >
+                <Pencil className="h-4 w-4 text-muted" aria-hidden="true" />
+                Edit
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onToggleActive(item);
+                }}
+                className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-ink hover:bg-mint-tint"
+              >
+                <CheckCircle2 className="h-4 w-4 text-muted" aria-hidden="true" />
+                {item.is_active ? 'Mark inactive' : 'Mark active'}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onRemove(item);
+                }}
+                className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-urgent-ink hover:bg-urgent-soft"
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                Remove
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </li>
   );
 }
 
@@ -149,150 +491,74 @@ export function HistoryPage() {
   const medicinesQuery = useQuery(medicinesQueryOptions());
   const historyQuery = useQuery(historyQueryOptions());
   const conflictsQuery = useQuery(conflictsQueryOptions());
-  const createItem = useCreateHistoryItem();
   const updateItem = useUpdateHistoryItem();
   const deleteItem = useDeleteHistoryItem();
   const addQuestion = useAddDoctorQuestion();
   const { notify } = useToast();
+  const { openChecks } = useLiveChecks();
 
-  const [category, setCategory] = useState<HistoryCategory>('medicine');
-  const [label, setLabel] = useState('');
-  const [doseMg, setDoseMg] = useState('');
-  const [systolic, setSystolic] = useState('');
-  const [diastolic, setDiastolic] = useState('');
-  const [notes, setNotes] = useState('');
-  const [formError, setFormError] = useState<string | null>(null);
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilterKey>('all');
+  const [addDrawerOpen, setAddDrawerOpen] = useState(false);
+  const [showOldStrips, setShowOldStrips] = useState(false);
+  const [showHospitalVaccines, setShowHospitalVaccines] = useState(false);
 
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [editLabel, setEditLabel] = useState('');
-  const [editNotes, setEditNotes] = useState('');
-  const [checksCollapsed, setChecksCollapsed] = useState(false);
-  const [showAllChecks, setShowAllChecks] = useState(false);
-
-  const severityOrder = { urgent: 0, amber: 1, info: 2 } as const;
   const conflicts = conflictsQuery.data?.items ?? historyQuery.data?.conflicts.items ?? [];
-  const docConflict = conflicts.find((c) => c.rule_code === 'DOC_METFORMIN_DOSE_CONFLICT');
-  const safetyConflicts = conflicts
-    .filter((c) => c.category !== 'preventive')
-    .sort((a, b) => severityOrder[a.severity] - severityOrder[b.severity]);
-  const urgentCount = safetyConflicts.filter((c) => c.severity === 'urgent').length;
+  const safetyConflicts = conflicts.filter((c) => c.category !== 'preventive');
+  const urgentChecks = safetyConflicts.filter((c) => c.severity === 'urgent');
   const amberCount = safetyConflicts.filter((c) => c.severity === 'amber').length;
-  const displayedChecks = showAllChecks ? safetyConflicts : safetyConflicts.slice(0, 2);
-  const hiddenChecksCount = Math.max(0, safetyConflicts.length - displayedChecks.length);
+  const infoCount = safetyConflicts.filter((c) => c.severity === 'info').length;
+  const docConflict = conflicts.find((c) => c.rule_code === 'DOC_METFORMIN_DOSE_CONFLICT');
 
-  function setTab(tab: 'all' | 'medicines' | 'history') {
-    navigate({ search: { tab }, replace: true });
-  }
+  const historyItems = historyQuery.data?.items ?? [];
+  const quickPresets = historyQuery.data?.quick_presets ?? [];
 
-  function handleQuickAdd(preset: QuickPreset) {
-    createItem.mutate(
-      {
-        category: preset.category,
-        label: preset.label,
-        structured_data: preset.structured_data,
-        notes: preset.notes,
-        is_active: true,
-      },
-      {
-        onSuccess: (res) => {
-          const flagged = res.conflicts.items.filter(
-            (c) => c.severity === 'urgent' || c.severity === 'amber'
-          ).length;
-          notify(
-            flagged > 0
-              ? `Saved "${preset.label}" — check ${flagged} safety note${flagged > 1 ? 's' : ''} below.`
-              : `Saved "${preset.label}" to My History.`
-          );
-        },
-      }
-    );
-  }
-
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    setFormError(null);
-
-    if (category === 'bp_reading') {
-      const sysNum = Number(systolic);
-      const diaNum = Number(diastolic);
-      if (!systolic || !diastolic || Number.isNaN(sysNum) || Number.isNaN(diaNum)) {
-        setFormError('Enter both top (systolic) and bottom (diastolic) blood pressure numbers.');
-        return;
-      }
-      const computedLabel = label.trim() || `Home BP ${sysNum}/${diaNum} mmHg`;
-      createItem.mutate(
-        {
-          category,
-          label: computedLabel,
-          structured_data: { systolic: sysNum, diastolic: diaNum },
-          notes: notes.trim(),
-          is_active: true,
-        },
-        {
-          onSuccess: () => {
-            setLabel('');
-            setSystolic('');
-            setDiastolic('');
-            setNotes('');
-            notify('Home blood pressure saved to My History.');
-          },
+  const flaggedSeverityById = useMemo(() => {
+    const map = new Map<number, 'urgent' | 'amber'>();
+    for (const conflict of safetyConflicts) {
+      if (conflict.severity !== 'urgent' && conflict.severity !== 'amber') continue;
+      for (const cite of conflict.citations) {
+        if (cite.lane !== 'my_history' || !cite.history_item_id) continue;
+        const current = map.get(cite.history_item_id);
+        if (conflict.severity === 'urgent' || !current) {
+          map.set(cite.history_item_id, conflict.severity);
         }
-      );
-      return;
-    }
-
-    if (!label.trim()) {
-      setFormError('Please enter a name or short note before saving.');
-      return;
-    }
-
-    const structured: Record<string, unknown> = {};
-    if (category === 'medicine') {
-      structured.medicine_name = label.trim().split(/\s+/)[0];
-      if (doseMg.trim() && !Number.isNaN(Number(doseMg))) {
-        structured.dose_mg = Number(doseMg);
       }
     }
+    return map;
+  }, [safetyConflicts]);
 
-    createItem.mutate(
-      {
-        category,
-        label: label.trim(),
-        structured_data: structured,
-        notes: notes.trim(),
-        is_active: true,
-      },
-      {
-        onSuccess: () => {
-          setLabel('');
-          setDoseMg('');
-          setNotes('');
-          notify('Saved to My History — safety checks refreshed.');
-        },
-      }
-    );
-  }
+  const filterCounts = useMemo(() => {
+    const counts: Record<HistoryFilterKey, number> = {
+      all: historyItems.length,
+      strips: 0,
+      conditions: 0,
+      symptoms: 0,
+      allergies: 0,
+      bp: 0,
+      habits: 0,
+      family: 0,
+    };
+    for (const item of historyItems) {
+      if (item.category === 'medicine') counts.strips += 1;
+      else if (item.category === 'condition' || item.category === 'past_illness') {
+        counts.conditions += 1;
+      } else if (item.category === 'symptom') counts.symptoms += 1;
+      else if (item.category === 'allergy') counts.allergies += 1;
+      else if (item.category === 'bp_reading') counts.bp += 1;
+      else if (item.category === 'habit') counts.habits += 1;
+      else if (item.category === 'family_history') counts.family += 1;
+    }
+    return counts;
+  }, [historyItems]);
 
-  function startEdit(item: HistoryItemOut) {
-    setEditingId(item.id);
-    setEditLabel(item.label);
-    setEditNotes(item.notes);
-  }
+  const activeFilterMeta =
+    FILTER_CHIPS.find((c) => c.key === historyFilter) ?? FILTER_CHIPS[0];
+  const filteredHistoryItems = activeFilterMeta.categories
+    ? historyItems.filter((i) => activeFilterMeta.categories!.includes(i.category))
+    : historyItems;
 
-  function saveEdit(item: HistoryItemOut) {
-    if (!editLabel.trim()) return;
-    updateItem.mutate(
-      {
-        id: item.id,
-        payload: { label: editLabel.trim(), notes: editNotes.trim() },
-      },
-      {
-        onSuccess: () => {
-          setEditingId(null);
-          notify('Updated your My History entry.');
-        },
-      }
-    );
+  function setTab(tab: 'medicines' | 'history') {
+    navigate({ search: { tab }, replace: true });
   }
 
   function handleAddMetforminQuestion() {
@@ -312,109 +578,79 @@ export function HistoryPage() {
     );
   }
 
+  const summaryParts: string[] = [];
+  if (amberCount > 0) {
+    summaryParts.push(
+      `${amberCount} ${amberCount === 1 ? 'item' : 'items'} to check with Dr. A. Sample`
+    );
+  }
+  if (infoCount > 0) {
+    summaryParts.push(`${infoCount} helpful ${infoCount === 1 ? 'reminder' : 'reminders'}`);
+  }
+  const summaryText =
+    urgentChecks.length > 0 && summaryParts.length === 0
+      ? 'Review urgent safety alert above and view all record checks'
+      : summaryParts.length > 0
+        ? summaryParts.join(' · ')
+        : 'Your My History entries match your 10 clinic records';
+
   const meds = medicinesQuery.data;
-  const historyItems = historyQuery.data?.items ?? [];
-  const quickPresets = historyQuery.data?.quick_presets ?? [];
 
   return (
-    <div className="space-y-6">
-      <header className="space-y-2">
+    <div className="space-y-5">
+      <header className="space-y-1.5">
         <h1 className="text-3xl font-bold tracking-tight text-ink">Meds &amp; My History</h1>
         <p className="max-w-2xl text-base text-muted">
-          Your clinic prescriptions stay separate from your own notes. Whenever you add or update
-          an entry in <strong className="font-semibold text-history-ink">My History</strong>,
-          CareBook checks it against your clinic records right away.
+          Clinic prescriptions stay separate from your own notes and update your checks right away.
         </p>
       </header>
 
-      {/* Collapsible Shared Live Checks Block */}
-      {safetyConflicts.length > 0 ? (
-        <section
-          aria-labelledby="live-checks-heading"
-          className="rounded-2xl border border-border-soft bg-paper-surface p-4 sm:p-5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2
-                id="live-checks-heading"
-                className="flex items-center gap-2 text-lg font-semibold text-ink sm:text-xl"
-              >
-                <AlertTriangle className="h-5 w-5 shrink-0 text-amber-notice" aria-hidden="true" />
-                Live checks against your 10 records ({safetyConflicts.length})
-              </h2>
-              {urgentCount > 0 ? (
-                <span className="tabular-nums rounded-full bg-urgent-ink px-2.5 py-0.5 text-xs font-semibold text-white">
-                  {urgentCount} urgent
-                </span>
-              ) : null}
-              {amberCount > 0 ? (
-                <span className="tabular-nums rounded-full bg-amber-soft px-2.5 py-0.5 text-xs font-semibold text-amber-ink">
-                  {amberCount} to check
-                </span>
-              ) : null}
-            </div>
-
-            <button
-              type="button"
-              aria-expanded={!checksCollapsed}
-              onClick={() => setChecksCollapsed((prev) => !prev)}
-              className="pressable inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border-soft bg-paper px-3 py-1.5 text-sm font-medium text-ink hover:bg-mint-tint"
-            >
-              {checksCollapsed ? (
-                <>
-                  Show checks
-                  <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
-                </>
-              ) : (
-                <>
-                  Collapse
-                  <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
-                </>
-              )}
-            </button>
-          </div>
-
-          {!checksCollapsed ? (
-            <div className="mt-4 space-y-3">
-              {displayedChecks.map((c) => (
-                <ConflictCard key={c.rule_code} conflict={c} />
-              ))}
-
-              {safetyConflicts.length > 2 ? (
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    aria-expanded={showAllChecks}
-                    onClick={() => setShowAllChecks((prev) => !prev)}
-                    className="pressable inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border-soft bg-paper px-3.5 py-1.5 text-sm font-medium text-teal-brand hover:border-teal-brand/40 hover:bg-mint-tint"
-                  >
-                    {showAllChecks
-                      ? 'Show fewer'
-                      : `Show all ${safetyConflicts.length} checks (${hiddenChecksCount} more)`}
-                    {showAllChecks ? (
-                      <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+      {/* Safety exception: urgent red alerts always render inline immediately */}
+      {urgentChecks.length > 0 ? (
+        <section aria-label="Urgent safety alerts" className="space-y-3">
+          {urgentChecks.map((check) => (
+            <ConflictCard key={check.rule_code} conflict={check} showQuotesByDefault />
+          ))}
         </section>
       ) : null}
 
-      {/* Segmented filter tabs — directly above the content they switch */}
+      {/* Compact Live Checks Summary Bar */}
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${
+          amberCount > 0
+            ? 'border-amber-notice/35 bg-amber-soft/75'
+            : 'border-teal-brand/20 bg-mint-tint'
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          {amberCount > 0 ? (
+            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-notice" aria-hidden="true" />
+          ) : (
+            <CheckCircle2 className="h-5 w-5 shrink-0 text-teal-brand" aria-hidden="true" />
+          )}
+          <p className="text-sm font-medium text-ink sm:text-[15px]">{summaryText}</p>
+        </div>
+
+        <button
+          type="button"
+          onClick={openChecks}
+          className="pressable inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-paper-surface px-4 py-2 text-sm font-semibold text-teal-brand border border-teal-brand/25 hover:bg-mint-tint"
+        >
+          Review
+          <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Clean 2-Tab Split directly beneath Live Checks bar */}
       <div
         role="tablist"
-        aria-label="View filter"
-        className="inline-flex max-w-full rounded-2xl border border-border-soft bg-paper-surface p-1"
+        aria-label="Medicines and My History sections"
+        className="grid w-full grid-cols-2 rounded-2xl border border-border-soft bg-paper-surface p-1 sm:inline-grid sm:w-auto"
       >
         {(
           [
-            ['all', 'Everything'],
             ['medicines', 'Medicines & Strips'],
-            ['history', 'My History'],
+            ['history', `My History (${historyItems.length})`],
           ] as const
         ).map(([key, text]) => (
           <button
@@ -423,7 +659,7 @@ export function HistoryPage() {
             role="tab"
             aria-selected={activeTab === key}
             onClick={() => setTab(key)}
-            className={`pressable min-h-11 rounded-xl px-3.5 py-2 text-sm font-semibold sm:px-4 ${
+            className={`pressable tabular-nums min-h-11 rounded-xl px-4 py-2 text-sm font-semibold sm:px-5 ${
               activeTab === key ? 'bg-teal-brand text-white' : 'text-muted hover:text-ink'
             }`}
           >
@@ -432,413 +668,317 @@ export function HistoryPage() {
         ))}
       </div>
 
-      {/* Medicine Strip Organizer */}
-      {(activeTab === 'all' || activeTab === 'medicines') && meds ? (
-        <section aria-labelledby="strips-heading" className="space-y-6">
-          <div>
-            <h2 id="strips-heading" className="text-2xl font-semibold text-ink">
-              Medicine Strip Organizer
-            </h2>
-            <p className="mt-1 text-sm text-muted">
-              Clear separation between confirmed strips, dose questions for Dr. A. Sample, and old
-              strips to return to the pharmacy.
-            </p>
-          </div>
-
-          <div className="space-y-3">
-            <h3 className="flex items-center gap-2 text-base font-semibold text-teal-brand">
-              <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
-              Currently expected ({meds.active_confirmed.length})
-            </h3>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {meds.active_confirmed.map((item) => (
-                <StripCard key={`${item.medicine_name}-${item.dose}`} item={item} tone="active" />
-              ))}
+      {/* Tab 1: Compact Medicines & Strips */}
+      {activeTab === 'medicines' ? (
+        meds ? (
+          <section aria-label="Medicines and strips" className="space-y-5">
+            <div className="space-y-2.5">
+              <h2 className="flex items-center gap-2 text-base font-semibold text-teal-brand">
+                <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+                Currently expected ({meds.active_confirmed.length})
+              </h2>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {meds.active_confirmed.map((item) => (
+                  <ActiveStripCard key={`${item.medicine_name}-${item.dose}`} item={item} />
+                ))}
+              </div>
             </div>
-          </div>
 
-          <div className="space-y-3">
-            <h3 className="flex items-center gap-2 text-base font-semibold text-amber-ink">
-              <AlertTriangle className="h-5 w-5 text-amber-notice" aria-hidden="true" />
-              Ask Dr. A. Sample to confirm ({meds.needs_doctor_confirmation.length})
-            </h3>
-            {meds.needs_doctor_confirmation.map((item) => (
-              <StripCard
-                key={`${item.medicine_name}-${item.status_code}`}
-                item={item}
-                tone="confirm"
-                alreadyInQuestions={docConflict?.already_in_questions}
-                isAdding={addQuestion.isPending}
-                onAddMetforminQuestion={handleAddMetforminQuestion}
-              />
-            ))}
-          </div>
-
-          <div className="space-y-3">
-            <h3 className="flex items-center gap-2 text-base font-semibold text-ink">
-              <Archive className="h-5 w-5 text-muted" aria-hidden="true" />
-              Old / stopped strips to return ({meds.stopped_or_old_strips.length})
-            </h3>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {meds.stopped_or_old_strips.map((item) => (
-                <StripCard
-                  key={`${item.medicine_name}-${item.dose}-${item.status_code}`}
+            <div className="space-y-2.5">
+              <h2 className="flex items-center gap-2 text-base font-semibold text-amber-ink">
+                <AlertTriangle className="h-5 w-5 text-amber-notice" aria-hidden="true" />
+                Ask Dr. A. Sample to confirm ({meds.needs_doctor_confirmation.length})
+              </h2>
+              {meds.needs_doctor_confirmation.map((item) => (
+                <MetforminConfirmCard
+                  key={`${item.medicine_name}-${item.status_code}`}
                   item={item}
-                  tone="stopped"
+                  alreadyInQuestions={Boolean(docConflict?.already_in_questions)}
+                  isAdding={addQuestion.isPending}
+                  onAddQuestion={handleAddMetforminQuestion}
                 />
               ))}
             </div>
-          </div>
 
-          <details className="rounded-2xl border border-border-soft bg-paper-surface p-4 sm:p-5">
-            <summary className="cursor-pointer select-none text-base font-semibold text-ink">
-              Hospital-only antibiotic &amp; vaccinations ({meds.inpatient_history.length + meds.vaccines.length})
-            </summary>
-            <div className="mt-4 space-y-4">
-              {meds.inpatient_history.map((item) => (
-                <div key={item.medicine_name} className="space-y-2">
-                  <p className="flex items-center gap-1.5 text-sm font-semibold text-muted">
-                    <Hospital className="h-4 w-4" aria-hidden="true" />
-                    Inpatient record
-                  </p>
-                  <StripCard item={item} tone="inpatient" />
-                </div>
-              ))}
-              <div className="grid gap-3 sm:grid-cols-2">
-                {meds.vaccines.map((v) => (
-                  <article key={v.item_key} className="rounded-2xl border border-border-soft bg-paper p-4">
-                    <div className="flex items-center gap-2">
-                      <Syringe className="h-4 w-4 text-teal-brand" aria-hidden="true" />
-                      <h4 className="font-semibold text-ink">{v.label}</h4>
-                    </div>
-                    <p className="mt-1.5 text-sm text-muted">{v.details}</p>
-                    <div className="mt-3">
-                      <ProvenanceBadge
-                        lane={v.citation.lane}
-                        docId={v.citation.doc_id}
-                        docTitle={v.citation.doc_title}
-                        docDate={v.citation.doc_date}
-                        compact
-                      />
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </div>
-          </details>
-        </section>
-      ) : null}
-
-      {/* Editable Lane 2 — My History */}
-      {activeTab === 'all' || activeTab === 'history' ? (
-        <section aria-labelledby="my-history-heading" className="space-y-5">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 id="my-history-heading" className="text-2xl font-semibold text-ink">
-                My History
-              </h2>
-              <ProvenanceBadge lane="my_history" compact />
-            </div>
-            <p className="mt-1 text-sm text-muted">
-              Your own list of strips at home, symptoms, allergies, home BP readings, and daily
-              habits. Editing here never changes your original clinic records.
-            </p>
-          </div>
-
-          {/* 1-tap quick chips for fast mobile entry */}
-          {quickPresets.length > 0 ? (
-            <div className="space-y-2">
-              <p className="text-sm font-medium text-ink">Quick add</p>
-              <div className="chip-rail pb-1">
-                {quickPresets.map((preset) => (
-                  <button
-                    key={`${preset.category}-${preset.label}`}
-                    type="button"
-                    onClick={() => handleQuickAdd(preset)}
-                    disabled={createItem.isPending}
-                    className="pressable inline-flex min-h-11 items-center gap-1.5 rounded-full border border-history-ink/25 bg-history-soft px-3.5 py-2 text-sm font-medium text-history-ink hover:border-history-ink/45"
+            {/* Collapsed expandable row: Old / stopped strips */}
+            <div className="overflow-hidden rounded-2xl border border-border-soft bg-paper-surface">
+              <button
+                type="button"
+                aria-expanded={showOldStrips}
+                onClick={() => setShowOldStrips((prev) => !prev)}
+                className="pressable flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-paper"
+              >
+                <span className="flex min-w-0 items-center gap-3">
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-paper text-muted"
                   >
-                    <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
+                    <Archive className="h-5 w-5" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-base font-semibold text-ink">
+                      Old / stopped strips to return ({meds.stopped_or_old_strips.length})
+                    </span>
+                    <span className="block truncate text-sm text-muted">
+                      Amlodipine 5 mg · Atorvastatin 10 mg · Azithromycin 500 mg · Metformin 500 mg
+                    </span>
+                  </span>
+                </span>
+                {showOldStrips ? (
+                  <ChevronUp className="h-5 w-5 shrink-0 text-muted" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-5 w-5 shrink-0 text-muted" aria-hidden="true" />
+                )}
+              </button>
+
+              {showOldStrips ? (
+                <ul className="divide-y divide-border-soft border-t border-border-soft">
+                  {meds.stopped_or_old_strips.map((item) => (
+                    <li
+                      key={`${item.medicine_name}-${item.dose}-${item.status_code}`}
+                      className="space-y-1.5 px-4 py-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-base font-semibold text-ink">
+                          {item.medicine_name}{' '}
+                          {item.dose ? (
+                            <span className="tabular-nums font-normal text-muted">{item.dose}</span>
+                          ) : null}
+                        </p>
+                        <span className="rounded-full bg-ink/10 px-2.5 py-0.5 text-xs font-semibold text-ink">
+                          {item.status_label}
+                        </span>
+                      </div>
+                      <p className="text-sm text-muted">{item.action_label}</p>
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {item.citations.map((cite, idx) => (
+                          <ProvenanceBadge
+                            key={`old-${item.medicine_name}-${idx}`}
+                            lane={cite.lane}
+                            docId={cite.doc_id}
+                            docTitle={cite.doc_title}
+                            docDate={cite.doc_date}
+                            compact
+                          />
+                        ))}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
-          ) : null}
 
-          {/* Add Entry Form */}
-          <form
-            onSubmit={handleSubmit}
-            className="rounded-2xl border border-border-soft bg-paper-surface p-4 sm:p-5"
-          >
-            <h3 className="text-base font-semibold text-ink">Add to My History</h3>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <div>
-                <label htmlFor="history-category" className="mb-1 block text-sm font-medium text-ink">
-                  Category
-                </label>
-                <select
-                  id="history-category"
-                  name="category"
-                  value={category}
-                  onChange={(e) => {
-                    setCategory(e.target.value as HistoryCategory);
-                    setFormError(null);
-                  }}
-                  className="min-h-11 w-full rounded-xl border border-border-soft bg-paper px-3 py-2 text-ink"
-                >
-                  {(Object.entries(CATEGORY_LABELS) as [HistoryCategory, string][]).map(
-                    ([value, text]) => (
-                      <option key={value} value={value}>
-                        {text}
-                      </option>
-                    )
-                  )}
-                </select>
-              </div>
+            {/* Collapsed expandable row: Hospital & vaccination record */}
+            <div className="overflow-hidden rounded-2xl border border-border-soft bg-paper-surface">
+              <button
+                type="button"
+                aria-expanded={showHospitalVaccines}
+                onClick={() => setShowHospitalVaccines((prev) => !prev)}
+                className="pressable flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-paper"
+              >
+                <span className="flex min-w-0 items-center gap-3">
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-leaflet-soft text-leaflet-ink"
+                  >
+                    <Hospital className="h-5 w-5" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-base font-semibold text-ink">
+                      Hospital &amp; vaccination record (
+                      {meds.inpatient_history.length + meds.vaccines.length})
+                    </span>
+                    <span className="block truncate text-sm text-muted">
+                      July IV antibiotic · Seasonal flu shot · Pneumonia vaccine
+                    </span>
+                  </span>
+                </span>
+                {showHospitalVaccines ? (
+                  <ChevronUp className="h-5 w-5 shrink-0 text-muted" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-5 w-5 shrink-0 text-muted" aria-hidden="true" />
+                )}
+              </button>
 
-              {category === 'bp_reading' ? (
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label htmlFor="bp-sys" className="mb-1 block text-sm font-medium text-ink">
-                      Top (systolic)
-                    </label>
-                    <input
-                      id="bp-sys"
-                      name="systolic"
-                      type="number"
-                      inputMode="numeric"
-                      placeholder="132…"
-                      value={systolic}
-                      onChange={(e) => setSystolic(e.target.value)}
-                      className="min-h-11 w-full rounded-xl border border-border-soft bg-paper px-3 py-2 text-ink"
-                    />
+              {showHospitalVaccines ? (
+                <div className="space-y-3 border-t border-border-soft p-4">
+                  {meds.inpatient_history.map((item) => (
+                    <article
+                      key={item.medicine_name}
+                      className="rounded-xl border border-border-soft bg-paper p-3.5"
+                    >
+                      <div className="flex items-center gap-2">
+                        <Hospital className="h-4 w-4 text-leaflet-ink" aria-hidden="true" />
+                        <h3 className="text-sm font-semibold text-ink">{item.medicine_name}</h3>
+                      </div>
+                      <p className="mt-1 text-sm text-muted">{item.plain_note}</p>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {item.citations.map((cite, idx) => (
+                          <ProvenanceBadge
+                            key={`inp-${idx}`}
+                            lane={cite.lane}
+                            docId={cite.doc_id}
+                            docTitle={cite.doc_title}
+                            docDate={cite.doc_date}
+                            compact
+                          />
+                        ))}
+                      </div>
+                    </article>
+                  ))}
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {meds.vaccines.map((v) => (
+                      <article
+                        key={v.item_key}
+                        className="rounded-xl border border-border-soft bg-paper p-3.5"
+                      >
+                        <div className="flex items-center gap-2">
+                          <Syringe className="h-4 w-4 text-teal-brand" aria-hidden="true" />
+                          <h3 className="text-sm font-semibold text-ink">{v.label}</h3>
+                        </div>
+                        <p className="mt-1 text-sm text-muted">{v.details}</p>
+                        <div className="mt-2">
+                          <ProvenanceBadge
+                            lane={v.citation.lane}
+                            docId={v.citation.doc_id}
+                            docTitle={v.citation.doc_title}
+                            docDate={v.citation.doc_date}
+                            compact
+                          />
+                        </div>
+                      </article>
+                    ))}
                   </div>
-                  <div>
-                    <label htmlFor="bp-dia" className="mb-1 block text-sm font-medium text-ink">
-                      Bottom (diastolic)
-                    </label>
-                    <input
-                      id="bp-dia"
-                      name="diastolic"
-                      type="number"
-                      inputMode="numeric"
-                      placeholder="84…"
-                      value={diastolic}
-                      onChange={(e) => setDiastolic(e.target.value)}
-                      className="min-h-11 w-full rounded-xl border border-border-soft bg-paper px-3 py-2 text-ink"
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div>
-                  <label htmlFor="history-label" className="mb-1 block text-sm font-medium text-ink">
-                    {category === 'medicine' ? 'Medicine name & strength' : 'Entry'}
-                  </label>
-                  <input
-                    id="history-label"
-                    name="label"
-                    type="text"
-                    autoComplete="off"
-                    placeholder={
-                      category === 'medicine'
-                        ? 'e.g., Amlodipine 5 mg…'
-                        : category === 'symptom'
-                          ? 'e.g., Unexplained muscle pain…'
-                          : 'Short name…'
-                    }
-                    value={label}
-                    onChange={(e) => setLabel(e.target.value)}
-                    className="min-h-11 w-full rounded-xl border border-border-soft bg-paper px-3 py-2 text-ink"
-                  />
-                </div>
-              )}
-
-              {category === 'medicine' ? (
-                <div>
-                  <label htmlFor="history-dose" className="mb-1 block text-sm font-medium text-ink">
-                    Dose in mg (optional)
-                  </label>
-                  <input
-                    id="history-dose"
-                    name="dose_mg"
-                    type="number"
-                    inputMode="numeric"
-                    placeholder="e.g., 500…"
-                    value={doseMg}
-                    onChange={(e) => setDoseMg(e.target.value)}
-                    className="min-h-11 w-full rounded-xl border border-border-soft bg-paper px-3 py-2 text-ink"
-                  />
                 </div>
               ) : null}
+            </div>
+          </section>
+        ) : (
+          <div className="space-y-3">
+            <div className="h-32 animate-pulse rounded-2xl bg-border-soft/50" />
+            <div className="h-36 animate-pulse rounded-2xl bg-border-soft/40" />
+          </div>
+        )
+      ) : null}
 
-              <div className={category === 'medicine' ? '' : 'sm:col-span-2'}>
-                <label htmlFor="history-notes" className="mb-1 block text-sm font-medium text-ink">
-                  Notes (optional)
-                </label>
-                <input
-                  id="history-notes"
-                  name="notes"
-                  type="text"
-                  autoComplete="off"
-                  placeholder="Where you found it or how you feel…"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  className="min-h-11 w-full rounded-xl border border-border-soft bg-paper px-3 py-2 text-ink"
-                />
-              </div>
+      {/* Tab 2: Icon-Filtered My History + Slim Rows + Add Drawer */}
+      {activeTab === 'history' ? (
+        <section aria-label="My History entries" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-xl font-semibold text-ink">My History</h2>
+              <ProvenanceBadge lane="my_history" compact />
             </div>
 
-            {formError ? (
-              <p role="alert" className="mt-3 text-sm font-medium text-urgent-ink">
-                {formError}
-              </p>
-            ) : null}
+            <button
+              type="button"
+              onClick={() => setAddDrawerOpen(true)}
+              className="pressable inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-brand px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-brand-hover"
+            >
+              <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+              Add to My History
+            </button>
+          </div>
 
-            <div className="mt-4">
-              <button
-                type="submit"
-                disabled={createItem.isPending}
-                className="pressable inline-flex min-h-11 items-center gap-2 rounded-xl bg-teal-brand px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-60"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                {createItem.isPending ? 'Saving…' : 'Save to My History'}
-              </button>
-            </div>
-          </form>
-
-          {/* Saved Entries List */}
-          {historyItems.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-border-soft bg-paper-surface p-6 text-center text-sm text-muted">
-              No entries in My History yet. Add a medicine strip, symptom, or daily habit above.
-            </div>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
-              {historyItems.map((item) => {
-                const isEditing = editingId === item.id;
-                return (
-                  <article
-                    key={item.id}
-                    className={`rounded-2xl border p-4 ${
-                      item.is_active
-                        ? 'border-history-ink/20 bg-paper-surface'
-                        : 'border-border-soft bg-paper opacity-75'
+          {/* Wrapping icon category chips with counts */}
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Filter My History">
+            {FILTER_CHIPS.map(({ key, label, icon: Icon }) => {
+              const count = filterCounts[key];
+              const selected = historyFilter === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setHistoryFilter(key)}
+                  className={`pressable inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium ${
+                    selected
+                      ? 'border-teal-brand bg-teal-brand text-white'
+                      : 'border-border-soft bg-paper-surface text-ink hover:border-teal-brand/35 hover:bg-mint-tint'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{label}</span>
+                  <span
+                    className={`tabular-nums rounded-full px-1.5 py-0.5 text-xs font-semibold leading-none ${
+                      selected ? 'bg-white/20 text-white' : 'bg-paper text-muted'
                     }`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-history-ink">
-                        {CATEGORY_LABELS[item.category]}
-                      </span>
-                      <ProvenanceBadge
-                        lane="my_history"
-                        docDate={item.updated_at}
-                        compact
-                      />
-                    </div>
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
-                    {isEditing ? (
-                      <div className="mt-3 space-y-2">
-                        <label htmlFor={`edit-label-${item.id}`} className="sr-only">
-                          Entry label
-                        </label>
-                        <input
-                          id={`edit-label-${item.id}`}
-                          type="text"
-                          value={editLabel}
-                          onChange={(e) => setEditLabel(e.target.value)}
-                          className="min-h-10 w-full rounded-xl border border-border-soft bg-paper px-3 py-1.5 text-sm text-ink"
-                        />
-                        <label htmlFor={`edit-notes-${item.id}`} className="sr-only">
-                          Entry notes
-                        </label>
-                        <input
-                          id={`edit-notes-${item.id}`}
-                          type="text"
-                          value={editNotes}
-                          onChange={(e) => setEditNotes(e.target.value)}
-                          placeholder="Notes…"
-                          className="min-h-10 w-full rounded-xl border border-border-soft bg-paper px-3 py-1.5 text-sm text-ink"
-                        />
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => saveEdit(item)}
-                            className="pressable min-h-10 rounded-xl bg-teal-brand px-3.5 py-1.5 text-sm font-semibold text-white"
-                          >
-                            Save
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingId(null)}
-                            className="pressable min-h-10 rounded-xl border border-border-soft px-3.5 py-1.5 text-sm font-medium text-ink"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <h3 className="mt-2 text-base font-semibold text-ink">{item.label}</h3>
-                        {item.notes ? (
-                          <p className="mt-1 text-sm text-muted">{item.notes}</p>
-                        ) : null}
-                        <p className="tabular-nums mt-2 text-xs text-muted">
-                          {item.recorded_date ? `Recorded ${formatClinicalDate(item.recorded_date)}` : ''}
-                          {!item.is_active ? ' · Marked inactive' : ''}
-                        </p>
-
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateItem.mutate(
-                                { id: item.id, payload: { is_active: !item.is_active } },
-                                {
-                                  onSuccess: () =>
-                                    notify(
-                                      item.is_active
-                                        ? 'Marked entry inactive — safety checks refreshed.'
-                                        : 'Marked entry active — safety checks refreshed.'
-                                    ),
-                                }
-                              )
-                            }
-                            className="pressable min-h-10 rounded-xl border border-border-soft bg-paper px-3 py-1.5 text-xs font-medium text-ink hover:bg-mint-tint"
-                          >
-                            {item.is_active ? 'Mark inactive' : 'Mark active'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => startEdit(item)}
-                            aria-label={`Edit ${item.label}`}
-                            className="pressable inline-flex min-h-10 items-center gap-1 rounded-xl border border-border-soft bg-paper px-3 py-1.5 text-xs font-medium text-ink hover:bg-mint-tint"
-                          >
-                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              deleteItem.mutate(item.id, {
-                                onSuccess: () => notify(`Removed "${item.label}" from My History.`),
-                              })
-                            }
-                            aria-label={`Delete ${item.label}`}
-                            className="pressable inline-flex min-h-10 items-center gap-1 rounded-xl border border-border-soft bg-paper px-3 py-1.5 text-xs font-medium text-urgent-ink hover:bg-urgent-soft"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            Remove
-                          </button>
-                        </div>
-                      </>
-                    )}
-                  </article>
-                );
-              })}
+          {filteredHistoryItems.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-border-soft bg-paper-surface p-6 text-center">
+              <p className="text-base font-medium text-ink">
+                No {activeFilterMeta.label.toLowerCase()} entries yet.
+              </p>
+              <p className="mt-1 text-sm text-muted">
+                Tap below to add one to your My History notes.
+              </p>
+              <button
+                type="button"
+                onClick={() => setAddDrawerOpen(true)}
+                className="pressable mt-4 inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-teal-brand px-4 py-2 text-sm font-semibold text-white"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Add to My History
+              </button>
             </div>
+          ) : (
+            <ul className="divide-y divide-border-soft rounded-2xl border border-border-soft bg-paper-surface">
+              {filteredHistoryItems.map((item) => (
+                <HistoryRow
+                  key={item.id}
+                  item={item}
+                  flagSeverity={flaggedSeverityById.get(item.id) ?? null}
+                  onOpenChecks={openChecks}
+                  onEditSave={(id, nextLabel, nextNotes) =>
+                    updateItem.mutate(
+                      { id, payload: { label: nextLabel, notes: nextNotes } },
+                      { onSuccess: () => notify('Updated your My History entry.') }
+                    )
+                  }
+                  onToggleActive={(row) =>
+                    updateItem.mutate(
+                      { id: row.id, payload: { is_active: !row.is_active } },
+                      {
+                        onSuccess: () =>
+                          notify(
+                            row.is_active
+                              ? 'Marked inactive — checks refreshed.'
+                              : 'Marked active — checks refreshed.'
+                          ),
+                      }
+                    )
+                  }
+                  onRemove={(row) =>
+                    deleteItem.mutate(row.id, {
+                      onSuccess: () => notify(`Removed “${row.label}” from My History.`),
+                    })
+                  }
+                />
+              ))}
+            </ul>
           )}
+
+          <p className="text-xs text-muted">
+            Editing here never changes your 10 original clinic records.
+          </p>
         </section>
       ) : null}
+
+      <AddHistoryDrawer
+        isOpen={addDrawerOpen}
+        onClose={() => setAddDrawerOpen(false)}
+        quickPresets={quickPresets}
+        existingItems={historyItems}
+        defaultCategory={activeFilterMeta.defaultAddCategory}
+      />
     </div>
   );
 }

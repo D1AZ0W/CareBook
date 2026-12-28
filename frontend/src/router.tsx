@@ -30,9 +30,7 @@ const historyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/history',
   validateSearch: (search: Record<string, unknown>) => {
-    const raw = search.tab;
-    const tab =
-      raw === 'medicines' || raw === 'history' || raw === 'all' ? raw : 'all';
+    const tab = search.tab === 'history' ? 'history' : 'medicines';
     return { tab };
   },
   component: HistoryPage,
