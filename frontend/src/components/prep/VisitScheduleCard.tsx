@@ -28,16 +28,17 @@ export function VisitScheduleCard({ prep }: { prep: PrepResponse }) {
   const [apptNotes, setApptNotes] = useState('');
   const [apptFasting, setApptFasting] = useState(false);
 
-  const nextAppt = prep.next_appointment;
+  const appointments = prep.appointments ?? [];
+  const nextAppt = prep.next_appointment ?? null;
   const daysUntil = prep.days_until_next_visit ?? prep.days_until_visit;
-  const otherAppointments = prep.appointments.filter(
+  const otherAppointments = appointments.filter(
     (a) => a.status === 'upcoming' && a.id !== nextAppt?.id
   );
   const appointmentSaving = createAppointment.isPending || updateAppointment.isPending;
 
   // Guard against stale edit state if the edited visit disappeared (e.g. demo reset or delete).
   const activeFormMode =
-    formMode?.mode === 'edit' && !prep.appointments.some((a) => a.id === formMode.appointment.id)
+    formMode?.mode === 'edit' && !appointments.some((a) => a.id === formMode.appointment.id)
       ? null
       : formMode;
 
