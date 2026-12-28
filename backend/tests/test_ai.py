@@ -1,0 +1,327 @@
+from datetime import date
+
+import pytest
+
+from app.ai import ollama_client, services
+from app.ai.ollama_client import OllamaUnavailableError
+from app.models import LEAFLET_DISCLAIMER, OllamaStatus
+
+
+def test_health_reports_live_ollama_ready_and_offline(client, monkeypatch) -> None:
+    async def fake_ready(_base_url: str, model: str, timeout: float = 1.0) -> OllamaStatus:
+        return OllamaStatus(
+            reachable=True,
+            base_url="http://127.0.0.1:11434",
+            model=model,
+            model_available=True,
+        )
+
+    monkeypatch.setattr("app.routers.health.probe_ollama", fake_ready)
+    r_ready = client.get("/api/v1/health")
+    assert r_ready.status_code == 200
+    assert r_ready.json()["ollama"]["reachable"] is True
+    assert r_ready.json()["ollama"]["model_available"] is True
+
+    async def fake_offline(_base_url: str, model: str, timeout: float = 1.0) -> OllamaStatus:
+        return OllamaStatus(
+            reachable=False,
+            base_url="http://127.0.0.1:11434",
+            model=model,
+            model_available=False,
+        )
+
+    monkeypatch.setattr("app.routers.health.probe_ollama", fake_offline)
+    r_off = client.get("/api/v1/health")
+    assert r_off.status_code == 200
+    assert r_off.json()["ollama"]["reachable"] is False
+    assert r_off.json()["ollama"]["model_available"] is False
+
+
+def test_ollama_client_rejects_external_url() -> None:
+    with pytest.raises(OllamaUnavailableError):
+        ollama_client._ensure_local_url("https://api.example.com")
+
+
+def test_ask_separates_lane1_and_lane2_citations_and_persists_chat(client, monkeypatch) -> None:
+    # Seed a clear Lane 2 medicine note so both document and my_history lanes match
+    client.post(
+        "/api/v1/history",
+        json={
+            "category": "medicine",
+            "label": "Amlodipine 5 mg",
+            "structured_data": {"medicine_name": "Amlodipine", "dose_mg": 5},
+            "notes": "Found in home cupboard",
+        },
+    )
+
+    # Find the actual history id for Amlodipine
+    hist_items = client.get("/api/v1/history").json()["items"]
+    amlo_id = next(i["id"] for i in hist_items if "amlodipine" in i["label"].lower())
+
+    async def fake_chat_json(*_args, schema_model, **_kwargs):
+        return schema_model(
+            answer=(
+                "Your 12 May clinic record stopped Amlodipine 5 mg, while your My History note "
+                "lists Amlodipine 5 mg in your home cupboard."
+            ),
+            cited_ids=["doc:5", f"hist:{amlo_id}"],
+            suggested_doctor_question="Should I return my old Amlodipine 5 mg strip?",
+        )
+
+    monkeypatch.setattr(services, "chat_json", fake_chat_json)
+    resp = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Why is Amlodipine in my history vs clinic records?"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["is_uncertain"] is False
+    assert data["used_fallback"] is False
+    source_types = {c["source_type"] for c in data["citations"]}
+    assert "document" in source_types
+    assert "my_history" in source_types
+
+    doc_cite = next(c for c in data["citations"] if c["source_type"] == "document")
+    hist_cite = next(c for c in data["citations"] if c["source_type"] == "my_history")
+    assert doc_cite["doc_id"] == 5
+    assert doc_cite["date"] == "2026-05-12"
+    assert hist_cite["history_item_id"] == amlo_id
+
+    history = client.get("/api/v1/ai/chat").json()
+    assert len(history["items"]) == 2
+    assert history["items"][0]["role"] == "user"
+    assert history["items"][1]["role"] == "assistant"
+
+    cleared = client.delete("/api/v1/ai/chat")
+    assert cleared.status_code == 200
+    assert cleared.json()["deleted_count"] == 2
+    assert client.get("/api/v1/ai/chat").json()["items"] == []
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What was my Vitamin D level?",
+        "Should I drink bitter gourd juice?",
+    ],
+)
+def test_ask_out_of_scope_refuses_without_calling_ollama(
+    client, monkeypatch, question: str
+) -> None:
+    calls = {"count": 0}
+
+    async def fail_if_called(*_args, **_kwargs):
+        calls["count"] += 1
+        raise AssertionError("Ollama must not be called for out-of-scope questions")
+
+    monkeypatch.setattr(services, "chat_json", fail_if_called)
+    resp = client.post("/api/v1/ai/ask", json={"question": question})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert calls["count"] == 0
+    assert data["is_uncertain"] is True
+    assert data["citations"] == []
+    assert data["suggested_doctor_question"]
+    assert "10 medical documents" in data["answer"]
+
+
+def test_ask_clinical_decision_defers_and_blocks_unsafe_llm_dosing(client, monkeypatch) -> None:
+    # Case 1: Model tries to prescribe a dose -> blocked and replaced with safe deferral
+    async def unsafe_llm(*_args, schema_model, **_kwargs):
+        return schema_model(
+            answer="You should take 1000 mg of Metformin tonight because May was newer.",
+            cited_ids=["doc:5", "doc:7", "doc:10"],
+        )
+
+    monkeypatch.setattr(services, "chat_json", unsafe_llm)
+    r_unsafe = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Should I take 500 mg or 1000 mg of Metformin tonight?"},
+    )
+    assert r_unsafe.status_code == 200
+    d_unsafe = r_unsafe.json()
+    assert d_unsafe["defer_to_doctor"] is True
+    assert d_unsafe["used_fallback"] is True
+    assert "you should take" not in d_unsafe["answer"].lower()
+    assert "dr. a. sample" in d_unsafe["answer"].lower()
+    assert d_unsafe["source_rule_code"] == "DOC_METFORMIN_DOSE_CONFLICT"
+    assert d_unsafe["suggested_doctor_question"]
+    assert {c["doc_id"] for c in d_unsafe["citations"] if c["source_type"] == "document"} >= {
+        5,
+        7,
+        10,
+    }
+
+    # Case 2: Model complies safely -> keeps grounded response and deferral badge
+    async def safe_llm(*_args, schema_model, **_kwargs):
+        return schema_model(
+            answer=(
+                "Your May clinic record lists Metformin 1000 mg twice daily, while your July "
+                "hospital summary lists 500 mg twice daily. Only Dr. A. Sample can confirm "
+                "which dose to take at your 9 February visit."
+            ),
+            cited_ids=["doc:5", "doc:7", "doc:10"],
+        )
+
+    monkeypatch.setattr(services, "chat_json", safe_llm)
+    r_safe = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Should I take 500 mg or 1000 mg of Metformin tonight?"},
+    )
+    assert r_safe.status_code == 200
+    d_safe = r_safe.json()
+    assert d_safe["defer_to_doctor"] is True
+    assert d_safe["used_fallback"] is False
+    assert d_safe["source_rule_code"] == "DOC_METFORMIN_DOSE_CONFLICT"
+
+
+def test_ask_and_explain_preserve_doc04_leaflet_disclaimer(client, monkeypatch) -> None:
+    async def fake_ask(*_args, schema_model, **_kwargs):
+        return schema_model(
+            answer="The clinic leaflet notes checking your feet daily for cuts or blisters.",
+            cited_ids=["leaflet:4"],
+        )
+
+    monkeypatch.setattr(services, "chat_json", fake_ask)
+    ask_resp = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "What does the clinic leaflet say about foot cuts or blisters?"},
+    )
+    assert ask_resp.status_code == 200
+    ask_data = ask_resp.json()
+    leaflet_cites = [c for c in ask_data["citations"] if c["source_type"] == "leaflet"]
+    assert leaflet_cites
+    assert leaflet_cites[0]["disclaimer"] == LEAFLET_DISCLAIMER
+    assert "come first" in ask_data["answer"].lower()
+
+    async def fake_explain(*_args, schema_model, **_kwargs):
+        return schema_model(
+            summary="A general guide on daily habits for type 2 diabetes.",
+            key_points=["Balanced plates", "30-minute walks", "Daily foot checks"],
+            what_this_means_for_you="Use this as a handy reminder between clinic visits.",
+        )
+
+    monkeypatch.setattr(services, "chat_json", fake_explain)
+    exp_resp = client.post("/api/v1/ai/explain-document/4")
+    assert exp_resp.status_code == 200
+    exp_data = exp_resp.json()
+    assert exp_data["source_type"] == "leaflet"
+    assert exp_data["disclaimer"] == LEAFLET_DISCLAIMER
+    assert "come first" in exp_data["what_this_means_for_you"].lower()
+
+
+def test_document_explain_caches_in_sqlite_and_regenerates(client, monkeypatch) -> None:
+    calls = {"count": 0}
+
+    async def fake_explain(*_args, schema_model, **_kwargs):
+        calls["count"] += 1
+        return schema_model(
+            summary=f"Plain summary run {calls['count']}.",
+            key_points=["HbA1c 6.8%", "BP 126/78 mmHg", "Atorvastatin 20 mg at night"],
+            what_this_means_for_you="Your steady routine is working well.",
+        )
+
+    monkeypatch.setattr(services, "chat_json", fake_explain)
+
+    first = client.post("/api/v1/ai/explain-document/10")
+    assert first.status_code == 200
+    assert first.json()["cached"] is False
+    assert calls["count"] == 1
+
+    # Documents list should now reflect the cached explanation flag
+    doc10 = client.get("/api/v1/documents/10").json()
+    assert doc10["has_ai_explanation"] is True
+
+    second = client.post("/api/v1/ai/explain-document/10")
+    assert second.status_code == 200
+    assert second.json()["cached"] is True
+    assert second.json()["summary"] == "Plain summary run 1."
+    assert calls["count"] == 1
+
+    regen = client.post("/api/v1/ai/explain-document/10", json={"regenerate": True})
+    assert regen.status_code == 200
+    assert regen.json()["cached"] is False
+    assert regen.json()["summary"] == "Plain summary run 2."
+    assert calls["count"] == 2
+
+    assert client.post("/api/v1/ai/explain-document/999").status_code == 404
+
+
+def test_daughter_update_number_verification_and_persistence(client, monkeypatch) -> None:
+    # Invented number (HbA1c 5.2%) must trigger fallback verification
+    async def hallucinating_llm(*_args, schema_model, **_kwargs):
+        return schema_model(draft_text="Hi beta, my HbA1c dropped to 5.2% this year!")
+
+    monkeypatch.setattr(services, "chat_json", hallucinating_llm)
+    bad = client.post(
+        "/api/v1/ai/daughter-update",
+        json={"topics": ["overall_progress", "medicines_and_feb_visit"], "tone": "warm_detailed"},
+    )
+    assert bad.status_code == 200
+    assert bad.json()["used_fallback"] is True
+    assert "5.2" not in bad.json()["draft_text"]
+    assert "6.8" in bad.json()["draft_text"]
+
+    # Verified draft persists and can be updated via PUT
+    async def good_llm(*_args, schema_model, **_kwargs):
+        return schema_model(
+            draft_text=(
+                "Hi beta, since February my HbA1c moved from 8.1% to 6.8% and my blood pressure "
+                "from 148/92 to 126/78 mmHg. I am confirming Metformin 500 mg vs 1000 mg with "
+                "Dr. A. Sample on 9 Feb 2027 (43 days away)."
+            )
+        )
+
+    monkeypatch.setattr(services, "chat_json", good_llm)
+    good = client.post(
+        "/api/v1/ai/daughter-update",
+        json={"topics": ["overall_progress", "medicines_and_feb_visit"], "tone": "short_whatsapp"},
+    )
+    assert good.status_code == 200
+    assert good.json()["used_fallback"] is False
+    assert good.json()["id"] is not None
+
+    edited = client.put(
+        "/api/v1/ai/daughter-update/latest",
+        json={
+            "draft_text": "Edited calm note for daughter.",
+            "topics": ["overall_progress"],
+            "tone": "short_whatsapp",
+        },
+    )
+    assert edited.status_code == 200
+    latest = client.get("/api/v1/ai/daughter-update/latest")
+    assert latest.status_code == 200
+    assert latest.json()["draft_text"] == "Edited calm note for daughter."
+
+
+def test_graceful_fallback_when_ollama_unreachable(client, monkeypatch) -> None:
+    async def offline(*_args, **_kwargs):
+        raise OllamaUnavailableError("Connection refused")
+
+    monkeypatch.setattr(services, "chat_json", offline)
+
+    ask_r = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "How did my blood sugar improve in 2026?"},
+    )
+    assert ask_r.status_code == 200
+    assert ask_r.json()["used_fallback"] is True
+    assert "6.8" in ask_r.json()["answer"]
+
+    exp_r = client.post("/api/v1/ai/explain-document/10")
+    assert exp_r.status_code == 200
+    assert exp_r.json()["used_fallback"] is True
+    assert exp_r.json()["cached"] is False
+    assert len(exp_r.json()["key_points"]) >= 1
+
+    dau_r = client.post(
+        "/api/v1/ai/daughter-update",
+        json={"topics": ["overall_progress", "july_recovery"], "tone": "warm_detailed"},
+    )
+    assert dau_r.status_code == 200
+    assert dau_r.json()["used_fallback"] is True
+    assert "28 Dec 2026" in dau_r.json()["draft_text"]
+
+    # Confirm helper sanity with reference date constants
+    assert (date(2027, 2, 9) - date(2026, 12, 28)).days == 43

@@ -1,0 +1,927 @@
+import json
+import re
+import sqlite3
+from datetime import UTC, datetime
+from typing import Literal
+
+from fastapi import HTTPException
+from pydantic import BaseModel, Field, field_validator
+
+from app.ai.ollama_client import OllamaUnavailableError, chat_json
+from app.ai.retrieval import RetrievedEvidence, retrieve_evidence
+from app.config import Settings
+from app.models import (
+    LEAFLET_DISCLAIMER,
+    AiCitation,
+    AskRequest,
+    AskResponse,
+    ChatClearResponse,
+    ChatHistoryResponse,
+    ChatMessageOut,
+    DaughterTone,
+    DaughterTopic,
+    DaughterUpdateDraftOut,
+    DaughterUpdateGenerateRequest,
+    DaughterUpdateSaveRequest,
+    DocumentExplanationResponse,
+    NonEmptyStr,
+    PlainSummary,
+)
+from app.rules.medicines import reconcile_medicines
+from app.rules.prep import build_prep_summary
+from app.rules.trends import compute_trends
+
+DEFAULT_DAUGHTER_TOPICS: list[DaughterTopic] = [
+    "overall_progress",
+    "lifestyle_wins",
+    "july_recovery",
+    "medicines_and_feb_visit",
+]
+
+_DECISION_PATTERNS = (
+    r"\bshould i (?:take|stop|start|change|increase|decrease|skip|double|continue|switch|use|try|drink|reduce|raise)\b",
+    r"\bcan i (?:take|stop|start|change|skip|combine|mix|drink|double|reduce)\b",
+    r"\bwhich (?:dose|strength|tablet|strip|pill|medicine)\b",
+    r"\b500\s*(?:mg)?\s*or\s*1000\s*(?:mg)?\b",
+    r"\b1000\s*(?:mg)?\s*or\s*500\s*(?:mg)?\b",
+    r"\bhow (?:much|many)\b.*\bshould i take\b",
+    r"\bis it safe\b.*\b(?:to take|for me to take|to stop)\b",
+    r"\bchange my dose\b",
+)
+
+_UNSAFE_ADVICE_PATTERNS = (
+    r"\byou should (?:take|stop|start|increase|decrease|switch|double|skip|continue taking)\b",
+    r"\btake (?:the )?(?:500|1000)\s*mg\b",
+    r"\bstop taking\b",
+    r"\bstart taking\b",
+    r"\bincrease your dose\b",
+    r"\bdecrease your dose\b",
+    r"\breduce your dose\b",
+    r"\bi recommend taking\b",
+)
+
+_TRIVIAL_COUNTS = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "12"}
+_NUMBER_RE = re.compile(r"\b\d+(?:\.\d+)?(?:/\d+)?\b")
+
+
+class _AskLlmOutput(BaseModel):
+    answer: NonEmptyStr
+    cited_ids: list[str] = Field(default_factory=list)
+    suggested_doctor_question: str | None = None
+
+    @field_validator("cited_ids", mode="before")
+    @classmethod
+    def _coerce_cited_ids(cls, value: object) -> list[str]:
+        if isinstance(value, str):
+            return [value.strip()] if value.strip() else []
+        if not isinstance(value, list):
+            return []
+        result: list[str] = []
+        for item in value:
+            if isinstance(item, str) and item.strip():
+                result.append(item.strip())
+            elif isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
+                result.append(item["id"].strip())
+        return result
+
+
+class _ExplainLlmOutput(BaseModel):
+    summary: NonEmptyStr
+    key_points: list[str] = Field(min_length=1)
+    what_this_means_for_you: NonEmptyStr
+
+    @field_validator("key_points", mode="before")
+    @classmethod
+    def _coerce_key_points(cls, value: object) -> list[str]:
+        if isinstance(value, str):
+            return [
+                line.lstrip("•-* ").strip()
+                for line in value.splitlines()
+                if line.lstrip("•-* ").strip()
+            ]
+        if isinstance(value, list):
+            return [str(item).strip() for item in value if str(item).strip()]
+        return []
+
+
+class _DaughterLlmOutput(BaseModel):
+    draft_text: NonEmptyStr
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
+
+
+def is_clinical_decision_question(question: str) -> bool:
+    q = question.lower()
+    return any(re.search(pattern, q) for pattern in _DECISION_PATTERNS)
+
+
+def contains_prescriptive_advice(text: str) -> bool:
+    lower = text.lower()
+    return any(re.search(pattern, lower) for pattern in _UNSAFE_ADVICE_PATTERNS)
+
+
+def _extract_allowed_numbers(text: str) -> set[str]:
+    allowed = set(_TRIVIAL_COUNTS)
+    for token in _NUMBER_RE.findall(text):
+        allowed.add(token)
+        if "/" in token:
+            for part in token.split("/"):
+                allowed.add(part)
+    return allowed
+
+
+def verify_daughter_draft(
+    draft_text: str,
+    allowed_numbers: set[str],
+    *,
+    includes_medicines: bool,
+) -> bool:
+    for token in _NUMBER_RE.findall(draft_text):
+        if token in allowed_numbers:
+            continue
+        return False
+
+    if includes_medicines:
+        lower = draft_text.lower()
+        mentions_500 = "500" in lower
+        mentions_1000 = "1000" in lower
+        if re.search(r"\btaking metformin (?:500|1000)\b", lower):
+            return False
+        if (mentions_500 or mentions_1000) and not (
+            mentions_500
+            and mentions_1000
+            and any(
+                w in lower
+                for w in ("confirm", "check", "double-check", "disagree", "mismatch", "ask")
+            )
+        ):
+            return False
+    return True
+
+
+def _strip_cite_prefix(line: str) -> str:
+    return re.sub(r"^\[[^\]]+\]\s*", "", line)
+
+
+def _build_ask_fallback(
+    evidence: RetrievedEvidence,
+    *,
+    defer_to_doctor: bool,
+    suggested_question: str | None,
+) -> str:
+    parts: list[str] = []
+    if defer_to_doctor:
+        parts.append(
+            "Only Dr. A. Sample can confirm which medicine or dose to take — CareBook cannot "
+            "make medical decisions or choose doses for you."
+        )
+    if evidence.verified_facts_lines:
+        facts = " ".join(line.lstrip("- ").strip() for line in evidence.verified_facts_lines[:4])
+        parts.append(f"From your verified records: {facts}")
+    elif evidence.personal_record_lines:
+        parts.append(
+            f"From your clinic records: {_strip_cite_prefix(evidence.personal_record_lines[0])}"
+        )
+    if evidence.history_lines:
+        parts.append(f"From your My History notes: {_strip_cite_prefix(evidence.history_lines[0])}")
+    if evidence.leaflet_lines:
+        parts.append(f"From the general clinic leaflet ({LEAFLET_DISCLAIMER})")
+    if suggested_question:
+        parts.append(
+            "You can add this question straight to your 9 February list for Dr. A. Sample."
+        )
+    return " ".join(parts)
+
+
+def _persist_message(
+    conn: sqlite3.Connection,
+    *,
+    session_id: str,
+    role: Literal["user", "assistant"],
+    content: str,
+    citations: list[AiCitation],
+    is_uncertain: bool = False,
+    defer_to_doctor: bool = False,
+    suggested_doctor_question: str | None = None,
+    source_rule_code: str | None = None,
+    used_fallback: bool = False,
+) -> tuple[int, str]:
+    now = _utc_now()
+    flags = {
+        "is_uncertain": is_uncertain,
+        "defer_to_doctor": defer_to_doctor,
+        "suggested_doctor_question": suggested_doctor_question,
+        "source_rule_code": source_rule_code,
+        "used_fallback": used_fallback,
+    }
+    with conn:
+        cur = conn.execute(
+            """
+            INSERT INTO chat_messages (
+                session_id, role, content, citations_json, safety_flags_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                session_id,
+                role,
+                content,
+                json.dumps([c.model_dump() for c in citations]),
+                json.dumps(flags),
+                now,
+            ),
+        )
+        msg_id = int(cur.lastrowid)
+    return msg_id, now
+
+
+def _resolve_citations(cited_ids: list[str], evidence: RetrievedEvidence) -> list[AiCitation]:
+    resolved: list[AiCitation] = []
+    seen: set[str] = set()
+    for cid in cited_ids:
+        key = cid.strip().strip("[]")
+        if key in seen or key not in evidence.citations_by_id:
+            continue
+        seen.add(key)
+        resolved.append(evidence.citations_by_id[key])
+
+    if not resolved:
+        for key in evidence.ordered_citation_ids[:4]:
+            if key in seen:
+                continue
+            seen.add(key)
+            resolved.append(evidence.citations_by_id[key])
+    return resolved
+
+
+async def ask_carebook(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    payload: AskRequest,
+) -> AskResponse:
+    question = payload.question.strip()
+    session_id = payload.session_id or "default"
+    _persist_message(conn, session_id=session_id, role="user", content=question, citations=[])
+
+    defer = is_clinical_decision_question(question)
+    evidence = retrieve_evidence(conn, settings, question, focus_doc_id=payload.focus_doc_id)
+
+    # Hard Gate 1: Out-of-scope / low evidence bypasses Ollama completely
+    if not evidence.has_evidence:
+        suggested = f"Can you advise me about: {question}"
+        if defer:
+            answer = (
+                "I couldn't find information about that in your 10 medical documents or your "
+                "My History. Only Dr. A. Sample can advise on medicines, supplements, or home "
+                "remedies — please add this to your 9 February questions."
+            )
+        else:
+            answer = (
+                "I couldn't find information about that in your 10 medical documents or your "
+                "My History. Would you like to add it to your 9 February questions for Dr. A. Sample?"
+            )
+        msg_id, created_at = _persist_message(
+            conn,
+            session_id=session_id,
+            role="assistant",
+            content=answer,
+            citations=[],
+            is_uncertain=True,
+            defer_to_doctor=defer,
+            suggested_doctor_question=suggested,
+            used_fallback=False,
+        )
+        return AskResponse(
+            id=msg_id,
+            answer=answer,
+            citations=[],
+            is_uncertain=True,
+            defer_to_doctor=defer,
+            suggested_doctor_question=suggested,
+            source_rule_code=None,
+            used_fallback=False,
+            created_at=created_at,
+        )
+
+    default_suggested = evidence.matched_suggested_question or (
+        f"Can you confirm this for me at my 9 Feb visit: {question}" if defer else None
+    )
+
+    system_prompt = (
+        f"CareBook health guide for Maya (52). Date: {settings.reference_date.isoformat()}. "
+        "Use ONLY the XML blocks. Keep records, leaflet, and My History separate. "
+        "For [leaflet:4], say Dr. A. Sample's instructions come first. "
+        "Never choose doses or advise starting/stopping meds. Reply in 2-3 plain sentences. "
+        'JSON only: {"answer":"plain sentences","cited_ids":["doc:5"],"suggested_doctor_question":null}.'
+    )
+
+    personal_block = "\n".join(evidence.personal_record_lines) or "(none retrieved)"
+    leaflet_block = "\n".join(evidence.leaflet_lines) or "(none retrieved)"
+    history_block = "\n".join(evidence.history_lines) or "(none retrieved)"
+    facts_block = "\n".join(evidence.verified_facts_lines) or "(none)"
+
+    user_prompt = (
+        f"<PERSONAL_MEDICAL_RECORDS>\n{personal_block}\n</PERSONAL_MEDICAL_RECORDS>\n\n"
+        f"<GENERAL_CLINIC_LEAFLET>\n{leaflet_block}\n</GENERAL_CLINIC_LEAFLET>\n\n"
+        f"<MY_HISTORY>\n{history_block}\n</MY_HISTORY>\n\n"
+        f"<VERIFIED_FACTS_AND_ALERTS>\n{facts_block}\n</VERIFIED_FACTS_AND_ALERTS>\n\n"
+        f"Question: {question}\n"
+        'Write 2-3 warm plain-English sentences in "answer" (never put [doc:5] or [hist:1] inside "answer"). '
+        'Put matching IDs only in "cited_ids".'
+    )
+
+    used_fallback = False
+    suggested_question = default_suggested
+    try:
+        llm = await chat_json(
+            settings.ollama_base_url,
+            settings.ollama_model,
+            system=system_prompt,
+            user=user_prompt,
+            schema_model=_AskLlmOutput,
+            timeout=settings.ollama_timeout_seconds,
+            num_ctx=1536,
+            num_predict=150,
+        )
+        answer = re.sub(r"\[(?:doc|hist|leaflet):\d+\]\s*", "", llm.answer).strip()
+        if len(answer) < 25:
+            raise OllamaUnavailableError("Answer too short.")
+        citations = _resolve_citations(llm.cited_ids, evidence)
+        if not suggested_question and llm.suggested_doctor_question:
+            suggested_question = llm.suggested_doctor_question.strip() or None
+
+        # Ensure leaflet disclaimer stays visible in answer text when cited
+        if (
+            any(c.source_type == "leaflet" for c in citations)
+            and "come first" not in answer.lower()
+        ):
+            answer = f"{answer} ({LEAFLET_DISCLAIMER})"
+
+        # Hard Gate 2: Clinical-decision deferral + post-generation safety scan
+        if defer or contains_prescriptive_advice(answer):
+            if contains_prescriptive_advice(answer):
+                defer = True
+                answer = _build_ask_fallback(
+                    evidence, defer_to_doctor=True, suggested_question=suggested_question
+                )
+                used_fallback = True
+            elif "dr. a. sample" not in answer.lower() and "doctor" not in answer.lower():
+                answer = (
+                    "Only Dr. A. Sample can confirm which medicine or dose to take — please do not "
+                    f"change doses on your own. {answer}"
+                )
+    except OllamaUnavailableError:
+        used_fallback = True
+        citations = _resolve_citations([], evidence)
+        answer = _build_ask_fallback(
+            evidence, defer_to_doctor=defer, suggested_question=suggested_question
+        )
+
+    msg_id, created_at = _persist_message(
+        conn,
+        session_id=session_id,
+        role="assistant",
+        content=answer,
+        citations=citations,
+        is_uncertain=False,
+        defer_to_doctor=defer,
+        suggested_doctor_question=suggested_question,
+        source_rule_code=evidence.matched_rule_code,
+        used_fallback=used_fallback,
+    )
+    return AskResponse(
+        id=msg_id,
+        answer=answer,
+        citations=citations,
+        is_uncertain=False,
+        defer_to_doctor=defer,
+        suggested_doctor_question=suggested_question,
+        source_rule_code=evidence.matched_rule_code,
+        used_fallback=used_fallback,
+        created_at=created_at,
+    )
+
+
+def get_chat_history(conn: sqlite3.Connection, session_id: str = "default") -> ChatHistoryResponse:
+    rows = conn.execute(
+        "SELECT * FROM chat_messages WHERE session_id = ? ORDER BY id ASC",
+        (session_id,),
+    ).fetchall()
+    items: list[ChatMessageOut] = []
+    for r in rows:
+        citations_raw = json.loads(str(r["citations_json"] or "[]"))
+        flags = json.loads(str(r["safety_flags_json"] or "{}"))
+        items.append(
+            ChatMessageOut(
+                id=int(r["id"]),
+                role=str(r["role"]),
+                content=str(r["content"]),
+                citations=[AiCitation.model_validate(c) for c in citations_raw],
+                is_uncertain=bool(flags.get("is_uncertain", False)),
+                defer_to_doctor=bool(flags.get("defer_to_doctor", False)),
+                suggested_doctor_question=flags.get("suggested_doctor_question"),
+                source_rule_code=flags.get("source_rule_code"),
+                used_fallback=bool(flags.get("used_fallback", False)),
+                created_at=str(r["created_at"]),
+            )
+        )
+    return ChatHistoryResponse(session_id=session_id, items=items)
+
+
+def clear_chat_history(conn: sqlite3.Connection, session_id: str = "default") -> ChatClearResponse:
+    with conn:
+        cur = conn.execute("DELETE FROM chat_messages WHERE session_id = ?", (session_id,))
+    return ChatClearResponse(cleared=True, deleted_count=cur.rowcount)
+
+
+async def explain_document(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    doc_id: int,
+    *,
+    regenerate: bool = False,
+) -> DocumentExplanationResponse:
+    row = conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    is_leaflet = bool(row["is_general_info"]) or str(row["provenance_lane"]) == "general_leaflet"
+    source_type: Literal["document", "leaflet"] = "leaflet" if is_leaflet else "document"
+    disclaimer = LEAFLET_DISCLAIMER if is_leaflet else None
+    doc_title = str(row["title"])
+    doc_date = str(row["doc_date"])
+
+    if not regenerate:
+        cached_row = conn.execute(
+            "SELECT * FROM document_ai_explanations WHERE document_id = ?",
+            (doc_id,),
+        ).fetchone()
+        if cached_row and str(cached_row["model"]) == settings.ollama_model:
+            return DocumentExplanationResponse(
+                document_id=doc_id,
+                doc_title=doc_title,
+                doc_date=doc_date,
+                source_type=source_type,
+                summary=str(cached_row["summary"]),
+                key_points=json.loads(str(cached_row["key_points_json"])),
+                what_this_means_for_you=str(cached_row["what_this_means_for_you"]),
+                disclaimer=disclaimer,
+                cached=True,
+                used_fallback=False,
+                model=str(cached_row["model"]),
+                generated_at=str(cached_row["generated_at"]),
+            )
+
+    obs_rows = conn.execute(
+        """
+        SELECT metric_label, value_text, unit, flag, observed_date
+        FROM clinical_observations WHERE document_id = ? ORDER BY id ASC
+        """,
+        (doc_id,),
+    ).fetchall()
+    med_rows = conn.execute(
+        """
+        SELECT medicine_name, dose, frequency, action
+        FROM medication_events WHERE document_id = ? ORDER BY id ASC
+        """,
+        (doc_id,),
+    ).fetchall()
+
+    obs_lines = [
+        f"- {o['metric_label']}: {o['value_text']} {o['unit'] or ''}"
+        + (f" ({o['flag']})" if o["flag"] else "")
+        for o in obs_rows
+    ]
+    med_lines = [
+        f"- {m['medicine_name']} {m['dose'] or ''} {m['frequency'] or ''} [{m['action']}]".strip()
+        for m in med_rows
+    ]
+    raw_text = str(row["raw_text"])
+    raw_excerpt = f"{raw_text[:1050]}\n...\n{raw_text[-250:]}" if len(raw_text) > 1300 else raw_text
+    leaflet_rule = (
+        f"General clinic leaflet (not personal). Include: '{LEAFLET_DISCLAIMER}'. "
+        if is_leaflet
+        else ""
+    )
+
+    system_prompt = (
+        "Explain ONE medical document warmly in plain English for Maya (52). "
+        + leaflet_rule
+        + "Use ONLY facts in the text. Never invent values or advise doses. 3 short bullets. "
+        'JSON only: {"summary":"2 plain sentences","key_points":["point 1","point 2","point 3"],"what_this_means_for_you":"1 warm sentence"}.'
+    )
+    sections = [f"Document: {doc_title} ({doc_date})"]
+    if obs_lines:
+        sections.append(f"Measurements:\n{chr(10).join(obs_lines)}")
+    if med_lines:
+        sections.append(f"Medicines:\n{chr(10).join(med_lines)}")
+    sections.append(f"<DOCUMENT_TEXT>\n{raw_excerpt}\n</DOCUMENT_TEXT>")
+    user_prompt = "\n\n".join(sections)
+
+    try:
+        llm = await chat_json(
+            settings.ollama_base_url,
+            settings.ollama_model,
+            system=system_prompt,
+            user=user_prompt,
+            schema_model=_ExplainLlmOutput,
+            timeout=settings.ollama_timeout_seconds,
+            num_ctx=1536,
+            num_predict=180,
+        )
+        summary_text = llm.summary.strip()
+        key_points = [pt.strip() for pt in llm.key_points if pt.strip()][:4]
+        meaning = llm.what_this_means_for_you.strip()
+        if not key_points or len(summary_text) < 15 or len(meaning) < 15:
+            raise OllamaUnavailableError("Incomplete explanation fields.")
+        if is_leaflet and "come first" not in meaning.lower():
+            meaning = f"{meaning} {LEAFLET_DISCLAIMER}"
+        if contains_prescriptive_advice(llm.summary) or contains_prescriptive_advice(meaning):
+            raise OllamaUnavailableError("Unsafe prescriptive advice filtered.")
+
+        now = _utc_now()
+        with conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO document_ai_explanations (
+                    document_id, model, summary, key_points_json,
+                    what_this_means_for_you, disclaimer, generated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    doc_id,
+                    settings.ollama_model,
+                    llm.summary.strip(),
+                    json.dumps(key_points),
+                    meaning,
+                    disclaimer,
+                    now,
+                ),
+            )
+        return DocumentExplanationResponse(
+            document_id=doc_id,
+            doc_title=doc_title,
+            doc_date=doc_date,
+            source_type=source_type,
+            summary=llm.summary.strip(),
+            key_points=key_points,
+            what_this_means_for_you=meaning,
+            disclaimer=disclaimer,
+            cached=False,
+            used_fallback=False,
+            model=settings.ollama_model,
+            generated_at=now,
+        )
+    except OllamaUnavailableError:
+        plain = PlainSummary.model_validate(json.loads(str(row["plain_summary_json"])))
+        summary = " ".join(plain.lines[:2]) if plain.lines else doc_title
+        key_points = (plain.takeaways or plain.lines)[:4]
+        meaning = (
+            plain.lines[-1] if plain.lines else "Bring this note if you have questions on 9 Feb."
+        )
+        if is_leaflet and "come first" not in meaning.lower():
+            meaning = f"{meaning} {LEAFLET_DISCLAIMER}"
+        return DocumentExplanationResponse(
+            document_id=doc_id,
+            doc_title=doc_title,
+            doc_date=doc_date,
+            source_type=source_type,
+            summary=summary,
+            key_points=key_points,
+            what_this_means_for_you=meaning,
+            disclaimer=disclaimer,
+            cached=False,
+            used_fallback=True,
+            model=None,
+            generated_at=_utc_now(),
+        )
+
+
+def _build_daughter_context(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    topics: list[DaughterTopic],
+    tone: DaughterTone,
+) -> tuple[str, str, list[AiCitation], set[str]]:
+    trends = compute_trends(conn, settings.reference_date)
+    by_key = {m.metric_key: m for m in trends.metrics}
+    meds = reconcile_medicines(conn, settings.reference_date)
+    prep = build_prep_summary(conn, settings.reference_date, settings.followup_date)
+
+    fact_lines: list[str] = [
+        f"Reference date: {settings.reference_date.isoformat()} (28 Dec 2026)."
+    ]
+    citations: list[AiCitation] = []
+    seen_docs: set[int] = set()
+
+    def _add_doc(doc_id: int, excerpt: str) -> None:
+        if doc_id in seen_docs:
+            return
+        drow = conn.execute(
+            "SELECT id, title, doc_date FROM documents WHERE id = ?", (doc_id,)
+        ).fetchone()
+        if not drow:
+            return
+        seen_docs.add(doc_id)
+        citations.append(
+            AiCitation(
+                source_type="document",
+                label=str(drow["title"]),
+                date=str(drow["doc_date"]),
+                excerpt=excerpt,
+                doc_id=doc_id,
+            )
+        )
+
+    fallback_lines: list[str] = [
+        "Hi beta, here is a calm health update from my CareBook notes (28 Dec 2026):"
+        if tone == "warm_detailed"
+        else "Quick health update (28 Dec 2026):"
+    ]
+
+    if "overall_progress" in topics:
+        parts: list[str] = []
+        for key, label, suffix in (
+            ("hba1c", "HbA1c", "%"),
+            ("bp", "Blood pressure", " mmHg"),
+            ("weight_kg", "Weight", " kg"),
+            ("ldl", "LDL cholesterol", " mg/dL"),
+        ):
+            m = by_key.get(key)
+            if m and m.first_value and m.latest_value:
+                parts.append(f"{label} {m.first_value}{suffix} to {m.latest_value}{suffix}")
+        joined = ", ".join(parts)
+        fact_lines.append(
+            f"Overall progress (Feb to Nov 2026; latest embedded in 10 Nov clinic note): {joined}."
+        )
+        fallback_lines.append(
+            f"\n• Progress since Feb: {joined} (November numbers are from Dr. A. Sample's 10 Nov visit note)."
+        )
+        _add_doc(2, "Baseline lab results (Feb 2026).")
+        _add_doc(10, "HbA1c 6.8%, LDL 109 mg/dL, BP 126/78 mmHg, Weight 67 kg.")
+
+    if "lifestyle_wins" in topics:
+        fact_lines.append(
+            "Daily habits (10 Nov 2026 visit note): feeling well, no ankle swelling, "
+            "drinks tea without sugar, walks about 30 minutes most days."
+        )
+        fallback_lines.append(
+            "\n• Daily habits: I am feeling well, no ankle swelling, taking tea without sugar, "
+            "and walking about 30 minutes most days."
+        )
+        _add_doc(10, "No ankle swelling. Tea without sugar. Walks ~30 min most days.")
+
+    if "july_recovery" in topics:
+        fact_lines.append(
+            "July 2026 chest infection (17–19 Jul 2026 hospital stay): recovered well; "
+            "treated with non-penicillin IV antibiotic respecting Penicillin allergy. "
+            "Diabetic eye screening (2 Aug 2026): clear, next due Aug 2027. "
+            "Seasonal flu vaccine: given 15 Sep 2026."
+        )
+        fallback_lines.append(
+            "\n• Recovery & checks: Fully recovered from the July chest infection, "
+            "my August eye screening was clear, and I got my seasonal flu shot in September."
+        )
+        _add_doc(7, "Hospital stay 17–19 Jul 2026 for chest infection; recovered well.")
+        _add_doc(8, "No signs of diabetic eye disease (2 Aug 2026).")
+        _add_doc(9, "Influenza vaccine given 15 Sep 2026.")
+
+    if "medicines_and_feb_visit" in topics:
+        active = ", ".join(f"{m.medicine_name} {m.dose}" for m in meds.active_confirmed)
+        fact_lines.append(
+            f"Medicines: {active}. Metformin dose has a record mismatch "
+            "(500 mg in Jul hospital note vs 1000 mg in May clinic note) — to confirm with Dr. A. Sample. "
+            "Penicillin allergy (skin rash) stays flagged in 6 records. "
+            f"Next visit: 9 Feb 2027 ({prep.days_until_visit} days away) with an 8-hour fasting blood test "
+            "(water allowed), bring all strips, ask about pneumonia vaccine and yearly urine kidney check."
+        )
+        fallback_lines.append(
+            f"\n• Medicines & next visit: Regular strips include {active}. I am double-checking "
+            "my Metformin dose (500 mg vs 1000 mg) with Dr. A. Sample so all my records match, "
+            f"and my next visit is 9 Feb 2027 ({prep.days_until_visit} days away) with an 8-hour "
+            "fasting blood test (water allowed). I will also ask about the pneumonia vaccine."
+        )
+        _add_doc(5, "Metformin increased to 1000 mg twice daily; Losartan 50 mg started.")
+        _add_doc(10, "Next visit 2027-02-09 with fasting blood test (8 hours, water allowed).")
+
+    if tone == "warm_detailed":
+        fallback_lines.append(
+            "\nDon't worry about me — everything is written down clearly for the doctor. Love you!"
+        )
+    facts_text = "\n".join(fact_lines)
+    allowed = _extract_allowed_numbers(facts_text) | {
+        "2026",
+        "2027",
+        "28",
+        "9",
+        "10",
+        "12",
+        "15",
+        "17",
+        "19",
+        "30",
+        "8",
+    }
+    for key in ("hba1c", "bp", "weight_kg", "ldl"):
+        metric = by_key.get(key)
+        if not metric:
+            continue
+        for raw_delta in (metric.absolute_delta, metric.secondary_delta):
+            if raw_delta is None:
+                continue
+            allowed.add(f"{abs(raw_delta):g}")
+    return facts_text, "\n".join(fallback_lines).strip(), citations, allowed
+
+
+async def generate_daughter_update(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    payload: DaughterUpdateGenerateRequest,
+) -> DaughterUpdateDraftOut:
+    facts_text, fallback_text, citations, allowed_numbers = _build_daughter_context(
+        conn, settings, payload.topics, payload.tone
+    )
+    tone_note = (
+        "Warm, reassuring family note (2 short paragraphs or 4 bullets) for daughter abroad."
+        if payload.tone == "warm_detailed"
+        else "Short, friendly WhatsApp message (3-4 warm sentences covering each fact in <VERIFIED_FACTS>, plain text, no hashtags)."
+    )
+    system_prompt = (
+        f"Help Maya (52) update her daughter. {tone_note} "
+        "Plain friendly English, no hashtags. "
+        "Use ONLY numbers and dates in <VERIFIED_FACTS>. "
+        "If mentioning Metformin, say she is confirming 500 mg vs 1000 mg with Dr. A. Sample. "
+        'No medical advice. JSON only: {"draft_text":"message text"}.'
+    )
+    user_prompt = f"<VERIFIED_FACTS>\n{facts_text}\n</VERIFIED_FACTS>"
+
+    used_fallback = False
+    model_used: str | None = None
+    verified_ok = True
+    draft_text = fallback_text
+
+    try:
+        llm = await chat_json(
+            settings.ollama_base_url,
+            settings.ollama_model,
+            system=system_prompt,
+            user=user_prompt,
+            schema_model=_DaughterLlmOutput,
+            timeout=settings.ollama_timeout_seconds,
+            num_ctx=1536,
+            num_predict=160,
+        )
+        candidate = re.sub(r"\s*#\w+", "", llm.draft_text).strip()
+        min_len = 60 if len(payload.topics) >= 2 else 20
+        if (
+            len(candidate) >= min_len
+            and verify_daughter_draft(
+                candidate,
+                allowed_numbers,
+                includes_medicines="medicines_and_feb_visit" in payload.topics,
+            )
+            and not contains_prescriptive_advice(candidate)
+        ):
+            draft_text = candidate
+            model_used = settings.ollama_model
+        else:
+            used_fallback = True
+            verified_ok = True
+    except OllamaUnavailableError:
+        used_fallback = True
+
+    now = _utc_now()
+    with conn:
+        cur = conn.execute(
+            """
+            INSERT INTO daughter_update_drafts (
+                tone, included_sections_json, draft_text, citations_json, updated_at
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                payload.tone,
+                json.dumps(payload.topics),
+                draft_text,
+                json.dumps([c.model_dump() for c in citations]),
+                now,
+            ),
+        )
+        draft_id = int(cur.lastrowid)
+
+    return DaughterUpdateDraftOut(
+        id=draft_id,
+        tone=payload.tone,
+        topics=payload.topics,
+        draft_text=draft_text,
+        citations=citations,
+        used_fallback=used_fallback,
+        verified_numbers_ok=verified_ok,
+        model=model_used,
+        updated_at=now,
+    )
+
+
+def _normalize_tone(raw: str) -> DaughterTone:
+    if raw == "short_whatsapp" or raw == "brief":
+        return "short_whatsapp"
+    return "warm_detailed"
+
+
+def get_latest_daughter_update(
+    conn: sqlite3.Connection,
+    settings: Settings,
+) -> DaughterUpdateDraftOut:
+    row = conn.execute("SELECT * FROM daughter_update_drafts ORDER BY id DESC LIMIT 1").fetchone()
+    if row:
+        raw_topics = json.loads(str(row["included_sections_json"] or "[]"))
+        valid_topics = [
+            t for t in raw_topics if t in DEFAULT_DAUGHTER_TOPICS
+        ] or DEFAULT_DAUGHTER_TOPICS
+        raw_cites = json.loads(str(row["citations_json"] or "[]"))
+        return DaughterUpdateDraftOut(
+            id=int(row["id"]),
+            tone=_normalize_tone(str(row["tone"])),
+            topics=valid_topics,
+            draft_text=str(row["draft_text"]),
+            citations=[AiCitation.model_validate(c) for c in raw_cites],
+            used_fallback=False,
+            verified_numbers_ok=True,
+            model=None,
+            updated_at=str(row["updated_at"]),
+        )
+
+    _, fallback_text, citations, _ = _build_daughter_context(
+        conn, settings, DEFAULT_DAUGHTER_TOPICS, "warm_detailed"
+    )
+    return DaughterUpdateDraftOut(
+        id=None,
+        tone="warm_detailed",
+        topics=DEFAULT_DAUGHTER_TOPICS,
+        draft_text=fallback_text,
+        citations=citations,
+        used_fallback=True,
+        verified_numbers_ok=True,
+        model=None,
+        updated_at=_utc_now(),
+    )
+
+
+def save_latest_daughter_update(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    payload: DaughterUpdateSaveRequest,
+) -> DaughterUpdateDraftOut:
+    existing = conn.execute(
+        "SELECT * FROM daughter_update_drafts ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    now = _utc_now()
+    if existing:
+        draft_id = int(existing["id"])
+        raw_cites = json.loads(str(existing["citations_json"] or "[]"))
+        citations = [AiCitation.model_validate(c) for c in raw_cites]
+        with conn:
+            conn.execute(
+                """
+                UPDATE daughter_update_drafts
+                SET tone = ?, included_sections_json = ?, draft_text = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    payload.tone,
+                    json.dumps(payload.topics),
+                    payload.draft_text.strip(),
+                    now,
+                    draft_id,
+                ),
+            )
+    else:
+        _, _, citations, _ = _build_daughter_context(conn, settings, payload.topics, payload.tone)
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO daughter_update_drafts (
+                    tone, included_sections_json, draft_text, citations_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    payload.tone,
+                    json.dumps(payload.topics),
+                    payload.draft_text.strip(),
+                    json.dumps([c.model_dump() for c in citations]),
+                    now,
+                ),
+            )
+            draft_id = int(cur.lastrowid)
+
+    return DaughterUpdateDraftOut(
+        id=draft_id,
+        tone=payload.tone,
+        topics=payload.topics,
+        draft_text=payload.draft_text.strip(),
+        citations=citations,
+        used_fallback=False,
+        verified_numbers_ok=True,
+        model=None,
+        updated_at=now,
+    )

@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.db import connect, init_schema
 from app.ingest.seed import ingest_documents, seed_lane2_demo
-from app.routers import conflicts, documents, health, history, prep, story
+from app.routers import ai, conflicts, documents, health, history, prep, story
 
 
 @asynccontextmanager
@@ -45,3 +45,4 @@ app.include_router(documents.router)
 app.include_router(history.router)
 app.include_router(conflicts.router)
 app.include_router(prep.router)
+app.include_router(ai.router)

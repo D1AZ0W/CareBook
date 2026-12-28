@@ -99,6 +99,7 @@ class DocumentSummary(BaseModel):
     plain_summary: PlainSummary
     match_snippet: str | None = None
     match_section: str | None = None
+    has_ai_explanation: bool = False
 
 
 class DocumentDetail(DocumentSummary):
@@ -413,3 +414,113 @@ class DemoResetResponse(BaseModel):
     questions_count: int
     checklist_count: int
     conflicts: ConflictsResponse
+
+
+AiSourceType = Literal["document", "leaflet", "my_history"]
+DaughterTopic = Literal[
+    "overall_progress",
+    "lifestyle_wins",
+    "july_recovery",
+    "medicines_and_feb_visit",
+]
+DaughterTone = Literal["warm_detailed", "short_whatsapp"]
+
+
+class AiCitation(BaseModel):
+    source_type: AiSourceType
+    label: str
+    date: str | None = None
+    excerpt: str
+    doc_id: int | None = None
+    history_item_id: int | None = None
+    disclaimer: str | None = None
+
+
+class AskRequest(BaseModel):
+    question: NonEmptyStr
+    focus_doc_id: int | None = None
+    session_id: str = "default"
+
+
+class AskResponse(BaseModel):
+    id: int | None = None
+    answer: str
+    citations: list[AiCitation]
+    is_uncertain: bool
+    defer_to_doctor: bool
+    suggested_doctor_question: str | None = None
+    source_rule_code: str | None = None
+    used_fallback: bool
+    created_at: str
+
+
+class ChatMessageOut(BaseModel):
+    id: int
+    role: Literal["user", "assistant"]
+    content: str
+    citations: list[AiCitation] = Field(default_factory=list)
+    is_uncertain: bool = False
+    defer_to_doctor: bool = False
+    suggested_doctor_question: str | None = None
+    source_rule_code: str | None = None
+    used_fallback: bool = False
+    created_at: str
+
+
+class ChatHistoryResponse(BaseModel):
+    session_id: str
+    items: list[ChatMessageOut]
+
+
+class ChatClearResponse(BaseModel):
+    cleared: bool
+    deleted_count: int
+
+
+class ExplainDocumentRequest(BaseModel):
+    regenerate: bool = False
+
+
+class DocumentExplanationResponse(BaseModel):
+    document_id: int
+    doc_title: str
+    doc_date: str
+    source_type: Literal["document", "leaflet"]
+    summary: str
+    key_points: list[str]
+    what_this_means_for_you: str
+    disclaimer: str | None = None
+    cached: bool
+    used_fallback: bool
+    model: str | None = None
+    generated_at: str
+
+
+class DaughterUpdateGenerateRequest(BaseModel):
+    topics: list[DaughterTopic] = Field(min_length=1)
+    tone: DaughterTone = "warm_detailed"
+
+
+class DaughterUpdateSaveRequest(BaseModel):
+    draft_text: NonEmptyStr
+    topics: list[DaughterTopic] = Field(
+        default_factory=lambda: [
+            "overall_progress",
+            "lifestyle_wins",
+            "july_recovery",
+            "medicines_and_feb_visit",
+        ]
+    )
+    tone: DaughterTone = "warm_detailed"
+
+
+class DaughterUpdateDraftOut(BaseModel):
+    id: int | None = None
+    tone: DaughterTone
+    topics: list[DaughterTopic]
+    draft_text: str
+    citations: list[AiCitation]
+    used_fallback: bool
+    verified_numbers_ok: bool = True
+    model: str | None = None
+    updated_at: str

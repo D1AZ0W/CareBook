@@ -39,6 +39,7 @@ def _row_to_summary(
         plain_summary=summary,
         match_snippet=match_snippet,
         match_section=match_section,
+        has_ai_explanation=bool(row["has_ai_explanation"]),
     )
 
 
@@ -68,11 +69,13 @@ def list_documents(
         sql = f"""
             SELECT
                 d.*,
+                CASE WHEN e.document_id IS NOT NULL THEN 1 ELSE 0 END AS has_ai_explanation,
                 snippet(document_chunks_fts, 1, '', '', '…', 20) AS match_snippet,
                 document_chunks_fts.section_title AS match_section,
                 bm25(document_chunks_fts) AS rank
             FROM document_chunks_fts
             JOIN documents d ON d.id = document_chunks_fts.document_id
+            LEFT JOIN document_ai_explanations e ON e.document_id = d.id
             WHERE document_chunks_fts MATCH ?
             {where_extra}
             ORDER BY rank ASC, d.doc_date ASC
@@ -96,7 +99,13 @@ def list_documents(
 
     where_clause = f"WHERE {' AND '.join(filters)}" if filters else ""
     rows = conn.execute(
-        f"SELECT d.* FROM documents d {where_clause} ORDER BY d.doc_date ASC, d.doc_number ASC",
+        f"""
+        SELECT d.*, CASE WHEN e.document_id IS NOT NULL THEN 1 ELSE 0 END AS has_ai_explanation
+        FROM documents d
+        LEFT JOIN document_ai_explanations e ON e.document_id = d.id
+        {where_clause}
+        ORDER BY d.doc_date ASC, d.doc_number ASC
+        """,
         params,
     ).fetchall()
     items = [_row_to_summary(row) for row in rows]
@@ -105,7 +114,15 @@ def list_documents(
 
 @router.get("/{doc_id}")
 def get_document(doc_id: int, conn: DbDep) -> DocumentDetail:
-    row = conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
+    row = conn.execute(
+        """
+        SELECT d.*, CASE WHEN e.document_id IS NOT NULL THEN 1 ELSE 0 END AS has_ai_explanation
+        FROM documents d
+        LEFT JOIN document_ai_explanations e ON e.document_id = d.id
+        WHERE d.id = ?
+        """,
+        (doc_id,),
+    ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Document not found")
 

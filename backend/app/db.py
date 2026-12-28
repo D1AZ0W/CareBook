@@ -185,6 +185,16 @@ CREATE TABLE IF NOT EXISTS daughter_update_drafts (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS document_ai_explanations (
+    document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    key_points_json TEXT NOT NULL,
+    what_this_means_for_you TEXT NOT NULL,
+    disclaimer TEXT,
+    generated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_obs_metric_date
     ON clinical_observations(metric_key, observed_date);
 CREATE INDEX IF NOT EXISTS idx_med_name_date

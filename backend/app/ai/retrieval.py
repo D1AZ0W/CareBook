@@ -1,0 +1,657 @@
+import re
+import sqlite3
+from dataclasses import dataclass, field
+
+from app.config import Settings
+from app.db import sanitize_fts5_query
+from app.models import LEAFLET_DISCLAIMER, AiCitation
+from app.rules.conflicts import evaluate_conflicts
+from app.rules.medicines import reconcile_medicines
+from app.rules.trends import compute_trends
+
+STOPWORDS = {
+    "a",
+    "about",
+    "all",
+    "am",
+    "an",
+    "and",
+    "any",
+    "are",
+    "as",
+    "at",
+    "be",
+    "been",
+    "before",
+    "between",
+    "bring",
+    "but",
+    "by",
+    "can",
+    "change",
+    "changed",
+    "check",
+    "clinic",
+    "compare",
+    "could",
+    "day",
+    "days",
+    "did",
+    "do",
+    "doctor",
+    "does",
+    "dose",
+    "doses",
+    "eat",
+    "evening",
+    "explain",
+    "feb",
+    "february",
+    "for",
+    "from",
+    "get",
+    "give",
+    "go",
+    "good",
+    "got",
+    "had",
+    "happened",
+    "has",
+    "have",
+    "health",
+    "help",
+    "how",
+    "i",
+    "if",
+    "in",
+    "into",
+    "is",
+    "it",
+    "its",
+    "july",
+    "just",
+    "last",
+    "latest",
+    "level",
+    "levels",
+    "list",
+    "may",
+    "me",
+    "mg",
+    "month",
+    "months",
+    "more",
+    "morning",
+    "most",
+    "my",
+    "need",
+    "next",
+    "night",
+    "no",
+    "not",
+    "note",
+    "notes",
+    "nov",
+    "november",
+    "now",
+    "of",
+    "old",
+    "on",
+    "one",
+    "or",
+    "our",
+    "out",
+    "please",
+    "record",
+    "records",
+    "report",
+    "reports",
+    "result",
+    "results",
+    "safe",
+    "said",
+    "say",
+    "says",
+    "see",
+    "should",
+    "show",
+    "since",
+    "some",
+    "still",
+    "summary",
+    "take",
+    "taking",
+    "tell",
+    "test",
+    "tests",
+    "than",
+    "that",
+    "the",
+    "their",
+    "them",
+    "then",
+    "this",
+    "to",
+    "today",
+    "tonight",
+    "two",
+    "up",
+    "use",
+    "using",
+    "visit",
+    "was",
+    "we",
+    "week",
+    "well",
+    "were",
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "why",
+    "will",
+    "with",
+    "would",
+    "year",
+    "yesterday",
+    "you",
+    "your",
+    "2026",
+    "2027",
+}
+
+UNRECORDED_DOMAIN_TERMS = {
+    "vitamin",
+    "b12",
+    "iron",
+    "calcium",
+    "ferritin",
+    "cortisol",
+    "insulin",
+    "mri",
+    "biopsy",
+    "herbal",
+    "supplement",
+    "supplements",
+    "ayurveda",
+    "ayurvedic",
+    "homeopathy",
+    "gourd",
+    "karela",
+    "cinnamon",
+    "turmeric",
+    "juice",
+    "magnesium",
+    "zinc",
+    "omega",
+    "ecg",
+    "ekg",
+    "xray",
+    "ultrasound",
+}
+
+CONCEPT_KEYWORDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "sugar": (
+        ("sugar", "hba1c", "glucose", "diabetes", "diabetic", "a1c"),
+        ("HbA1c", "glucose", "diabetes"),
+    ),
+    "bp": (
+        ("bp", "blood", "pressure", "hypertension", "systolic", "diastolic"),
+        ("blood pressure", "126/78", "148/92"),
+    ),
+    "cholesterol": (
+        ("cholesterol", "ldl", "lipid", "statin"),
+        ("LDL", "cholesterol", "atorvastatin"),
+    ),
+    "weight": (
+        ("weight", "kg", "kilo", "lighter"),
+        ("weight", "67 kg", "71 kg"),
+    ),
+    "kidney": (
+        ("kidney", "kidneys", "urine", "acr", "creatinine", "potassium", "albumin"),
+        ("ACR", "urine", "creatinine", "potassium"),
+    ),
+    "medicines": (
+        (
+            "medicine",
+            "medicines",
+            "med",
+            "meds",
+            "strip",
+            "strips",
+            "tablet",
+            "tablets",
+            "prescription",
+            "metformin",
+            "losartan",
+            "atorvastatin",
+            "amlodipine",
+            "azithromycin",
+            "500",
+            "1000",
+        ),
+        ("Metformin", "Losartan", "Atorvastatin", "Amlodipine", "Azithromycin"),
+    ),
+    "allergy": (
+        ("allergy", "allergic", "allergies", "penicillin", "amoxicillin", "rash"),
+        ("Penicillin", "allergy", "rash"),
+    ),
+    "eyes": (
+        ("eye", "eyes", "vision", "blurred", "floater", "floaters", "flash", "flashes"),
+        ("eye", "vision", "retina"),
+    ),
+    "vaccines": (
+        ("vaccine", "vaccines", "flu", "influenza", "pneumonia", "shot", "jab"),
+        ("vaccine", "influenza", "pneumonia"),
+    ),
+    "hospital": (
+        ("hospital", "chest", "infection", "discharge", "drip", "admitted", "azithromycin", "july"),
+        ("hospital", "chest infection", "discharge"),
+    ),
+    "leaflet": (
+        (
+            "foot",
+            "feet",
+            "cut",
+            "blister",
+            "walk",
+            "walking",
+            "tea",
+            "diet",
+            "plate",
+            "food",
+            "leaflet",
+            "shaking",
+            "sweating",
+            "hypoglycemia",
+            "low",
+        ),
+        ("foot", "feet", "walking", "plate", "shaking"),
+    ),
+    "followup": (
+        ("fasting", "appointment", "prep", "checklist", "feb", "february", "9"),
+        ("2027-02-09", "fasting", "strips"),
+    ),
+    "symptoms": (
+        (
+            "muscle",
+            "pain",
+            "weakness",
+            "ankle",
+            "ankles",
+            "swell",
+            "swelling",
+            "dizzy",
+            "dizziness",
+        ),
+        ("muscle", "ankle", "swelling", "dizziness"),
+    ),
+    "progress": (
+        ("progress", "improve", "improved", "improving", "better", "story", "overall", "2026"),
+        ("HbA1c", "blood pressure", "weight", "LDL"),
+    ),
+}
+
+
+@dataclass(slots=True)
+class RetrievedEvidence:
+    has_evidence: bool
+    personal_record_lines: list[str] = field(default_factory=list)
+    leaflet_lines: list[str] = field(default_factory=list)
+    history_lines: list[str] = field(default_factory=list)
+    verified_facts_lines: list[str] = field(default_factory=list)
+    citations_by_id: dict[str, AiCitation] = field(default_factory=dict)
+    ordered_citation_ids: list[str] = field(default_factory=list)
+    matched_rule_code: str | None = None
+    matched_suggested_question: str | None = None
+
+
+def _truncate(text: str, max_len: int) -> str:
+    clean = " ".join(text.split())
+    if len(clean) <= max_len:
+        return clean
+    return clean[: max_len - 1].rstrip() + "…"
+
+
+def _load_corpus(conn: sqlite3.Connection) -> str:
+    doc_texts = [
+        str(r["raw_text"]).lower()
+        for r in conn.execute("SELECT raw_text FROM documents").fetchall()
+    ]
+    hist_texts = [
+        f"{r['label']} {r['notes']}".lower()
+        for r in conn.execute("SELECT label, notes FROM patient_history_items").fetchall()
+    ]
+    return "\n".join(doc_texts + hist_texts)
+
+
+def _term_in_corpus(term: str, corpus: str) -> bool:
+    if len(term) <= 3:
+        return bool(re.search(rf"\b{re.escape(term)}\b", corpus))
+    return term in corpus
+
+
+def _register_citation(
+    evidence: RetrievedEvidence,
+    cite_id: str,
+    citation: AiCitation,
+    prompt_line: str,
+    bucket: str,
+) -> None:
+    if cite_id in evidence.citations_by_id:
+        return
+    evidence.citations_by_id[cite_id] = citation
+    evidence.ordered_citation_ids.append(cite_id)
+    if bucket == "document":
+        evidence.personal_record_lines.append(prompt_line)
+    elif bucket == "leaflet":
+        evidence.leaflet_lines.append(prompt_line)
+    else:
+        evidence.history_lines.append(prompt_line)
+
+
+def _doc_citation_row(conn: sqlite3.Connection, doc_id: int) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT id, title, doc_date, provenance_lane, is_general_info FROM documents WHERE id = ?",
+        (doc_id,),
+    ).fetchone()
+
+
+def retrieve_evidence(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    question: str,
+    *,
+    focus_doc_id: int | None = None,
+) -> RetrievedEvidence:
+    raw_tokens = re.findall(r"[a-z0-9]+", question.lower())
+    content_tokens = [tok for tok in raw_tokens if len(tok) >= 2 and tok not in STOPWORDS]
+    specific_terms = [tok for tok in content_tokens if len(tok) >= 4 and not tok.isdigit()]
+
+    # Detect matched clinical concepts
+    matched_concepts: set[str] = set()
+    search_terms: list[str] = list(dict.fromkeys(content_tokens))
+    for concept, (triggers, expansions) in CONCEPT_KEYWORDS.items():
+        if any(t in raw_tokens for t in triggers):
+            matched_concepts.add(concept)
+            for exp in expansions:
+                for tok in re.findall(r"[a-z0-9]+", exp.lower()):
+                    if tok not in search_terms:
+                        search_terms.append(tok)
+
+    # Check if the user asked about a test, remedy, or substance absent from all records
+    corpus = _load_corpus(conn)
+    for term in specific_terms:
+        if term in UNRECORDED_DOMAIN_TERMS and not _term_in_corpus(term, corpus):
+            return RetrievedEvidence(has_evidence=False)
+
+    unmatched_specific = [
+        t for t in dict.fromkeys(specific_terms) if not _term_in_corpus(t, corpus)
+    ]
+    if len(unmatched_specific) >= 2:
+        return RetrievedEvidence(has_evidence=False)
+
+    # Check single unmatched noun when no concept matched at all (e.g. "thyroid? no, X")
+    if (
+        not matched_concepts
+        and not focus_doc_id
+        and len(unmatched_specific) >= 1
+        and len(content_tokens) <= 2
+    ):
+        return RetrievedEvidence(has_evidence=False)
+
+    evidence = RetrievedEvidence(has_evidence=False)
+    mentions_metformin = "metformin" in raw_tokens or "500" in raw_tokens or "1000" in raw_tokens
+
+    # 1. Lane 1 FTS5 chunk retrieval (capped at 2 chunks for fast CPU/8 GB RAM inference)
+    selected_chunks: list[sqlite3.Row] = []
+    seen_doc_ids: set[int] = set()
+
+    if focus_doc_id:
+        focus_rows = conn.execute(
+            """
+            SELECT c.document_id, c.section_title, c.content,
+                   d.title, d.doc_date, d.provenance_lane, d.is_general_info
+            FROM document_chunks c
+            JOIN documents d ON d.id = c.document_id
+            WHERE c.document_id = ?
+            ORDER BY c.chunk_order ASC
+            LIMIT 2
+            """,
+            (focus_doc_id,),
+        ).fetchall()
+        selected_chunks.extend(focus_rows)
+        seen_doc_ids.add(focus_doc_id)
+
+    def _run_fts(fts_expr: str, limit: int = 8) -> list[sqlite3.Row]:
+        if not fts_expr:
+            return []
+        return conn.execute(
+            """
+            SELECT document_chunks_fts.document_id,
+                   document_chunks_fts.section_title,
+                   document_chunks_fts.content,
+                   d.title, d.doc_date, d.provenance_lane, d.is_general_info,
+                   bm25(document_chunks_fts) AS rank
+            FROM document_chunks_fts
+            JOIN documents d ON d.id = document_chunks_fts.document_id
+            WHERE document_chunks_fts MATCH ?
+            ORDER BY rank ASC, d.doc_date ASC
+            LIMIT ?
+            """,
+            (fts_expr, limit),
+        ).fetchall()
+
+    candidate_rows: list[sqlite3.Row] = []
+    if 1 <= len(content_tokens) <= 4:
+        strict_expr = sanitize_fts5_query(" ".join(content_tokens))
+        candidate_rows.extend(_run_fts(strict_expr, limit=6))
+
+    or_tokens = [tok for tok in search_terms[:8] if tok]
+    if or_tokens:
+        or_expr = " OR ".join(f'"{tok}"*' for tok in or_tokens)
+        candidate_rows.extend(_run_fts(or_expr, limit=10))
+
+    for row in candidate_rows:
+        if len(selected_chunks) >= 2:
+            break
+        doc_id = int(row["document_id"])
+        if doc_id in seen_doc_ids:
+            continue
+        seen_doc_ids.add(doc_id)
+        selected_chunks.append(row)
+
+    for row in selected_chunks:
+        doc_id = int(row["document_id"])
+        is_leaflet = (
+            bool(row["is_general_info"]) or str(row["provenance_lane"]) == "general_leaflet"
+        )
+        cite_id = f"leaflet:{doc_id}" if is_leaflet else f"doc:{doc_id}"
+        title = str(row["title"])
+        doc_date = str(row["doc_date"])
+        content = str(row["content"])
+        citation = AiCitation(
+            source_type="leaflet" if is_leaflet else "document",
+            label=title,
+            date=doc_date,
+            excerpt=_truncate(content, 220),
+            doc_id=doc_id,
+            disclaimer=LEAFLET_DISCLAIMER if is_leaflet else None,
+        )
+        line = f"[{cite_id}] {title} ({doc_date}): {_truncate(content, 140)}"
+        _register_citation(
+            evidence,
+            cite_id,
+            citation,
+            line,
+            "leaflet" if is_leaflet else "document",
+        )
+
+    # Guarantee Doc 05 / 07 / 10 citations when Metformin or dose conflict is asked
+    if mentions_metformin:
+        met_quotes = [
+            (5, "Metformin — Increased: 1000 mg twice daily, with meals."),
+            (
+                7,
+                (
+                    "Regular medicines (as told by the patient, not checked against records): "
+                    "Metformin 500 mg twice daily."
+                ),
+            ),
+            (10, "Continue all other regular medicines at the doses set on 2026-05-12."),
+        ]
+        for doc_id, quote in met_quotes:
+            drow = _doc_citation_row(conn, doc_id)
+            if not drow:
+                continue
+            cite_id = f"doc:{doc_id}"
+            title = str(drow["title"])
+            doc_date = str(drow["doc_date"])
+            citation = AiCitation(
+                source_type="document",
+                label=title,
+                date=doc_date,
+                excerpt=quote,
+                doc_id=doc_id,
+            )
+            line = f"[{cite_id}] {title} ({doc_date}): {quote}"
+            _register_citation(evidence, cite_id, citation, line, "document")
+
+    # 2. Lane 2 My History retrieval (cap at 6 items)
+    history_rows = conn.execute(
+        "SELECT * FROM patient_history_items WHERE is_active = 1 ORDER BY id DESC"
+    ).fetchall()
+    desired_categories: set[str] = set()
+    if "medicines" in matched_concepts:
+        desired_categories.add("medicine")
+    if "allergy" in matched_concepts:
+        desired_categories.add("allergy")
+    if "symptoms" in matched_concepts:
+        desired_categories.add("symptom")
+    if "bp" in matched_concepts:
+        desired_categories.add("bp_reading")
+    if "leaflet" in matched_concepts or "progress" in matched_concepts:
+        desired_categories.add("habit")
+
+    matched_history: list[sqlite3.Row] = []
+    for hrow in history_rows:
+        haystack = f"{hrow['label']} {hrow['notes']}".lower()
+        tok_hit = any(
+            re.search(rf"\b{re.escape(tok)}", haystack) for tok in content_tokens if len(tok) >= 3
+        )
+        cat_hit = str(hrow["category"]) in desired_categories
+        if tok_hit or cat_hit:
+            matched_history.append(hrow)
+    # Prioritize direct keyword matches first
+    matched_history.sort(
+        key=lambda r: (
+            0
+            if any(
+                tok in f"{r['label']} {r['notes']}".lower()
+                for tok in content_tokens
+                if len(tok) >= 3
+            )
+            else 1,
+            -int(r["id"]),
+        )
+    )
+    for hrow in matched_history[:2]:
+        hid = int(hrow["id"])
+        cite_id = f"hist:{hid}"
+        label = str(hrow["label"])
+        notes = str(hrow["notes"] or "").strip()
+        hdate = str(hrow["recorded_date"] or str(hrow["updated_at"])[:10])
+        excerpt = f"{label}" + (f" — {notes}" if notes else "")
+        citation = AiCitation(
+            source_type="my_history",
+            label=f"My History: {label}",
+            date=hdate,
+            excerpt=_truncate(excerpt, 220),
+            history_item_id=hid,
+        )
+        line = f"[{cite_id}] {label} ({hdate}): {_truncate(notes or 'Entered by Maya', 80)}"
+        _register_citation(evidence, cite_id, citation, line, "my_history")
+
+    # 3. Attach compact pre-computed deterministic facts & alerts
+    conflicts = evaluate_conflicts(conn, settings.reference_date, settings.followup_date)
+    if matched_concepts & {"sugar", "bp", "cholesterol", "weight", "kidney", "progress"}:
+        trends = compute_trends(conn, settings.reference_date)
+        wanted_metrics: set[str] = set()
+        if matched_concepts & {"sugar", "progress"}:
+            wanted_metrics.update({"hba1c", "fasting_glucose"})
+        if matched_concepts & {"bp", "progress"}:
+            wanted_metrics.add("bp")
+        if matched_concepts & {"weight", "progress"}:
+            wanted_metrics.add("weight_kg")
+        if matched_concepts & {"cholesterol", "progress"}:
+            wanted_metrics.update({"ldl", "total_cholesterol"})
+        if "kidney" in matched_concepts:
+            wanted_metrics.update({"creatinine", "potassium"})
+        for m in trends.metrics:
+            if m.metric_key in wanted_metrics and m.first_value and m.latest_value:
+                unit = f" {m.unit}" if m.unit else ""
+                note = " (latest from 10 Nov visit note)" if m.includes_embedded_visit_note else ""
+                evidence.verified_facts_lines.append(
+                    f"- {m.metric_label}: {m.first_value}{unit} → {m.latest_value}{unit} "
+                    f"({m.status_label}){note}"
+                )
+
+    if matched_concepts & {"medicines", "followup"} or mentions_metformin:
+        meds = reconcile_medicines(conn, settings.reference_date)
+        active = ", ".join(f"{m.medicine_name} {m.dose}" for m in meds.active_confirmed)
+        stopped = ", ".join(f"{m.medicine_name} {m.dose}" for m in meds.stopped_or_old_strips)
+        evidence.verified_facts_lines.append(f"- Confirmed active medicines: {active}")
+        evidence.verified_facts_lines.append(
+            "- Needs Dr. A. Sample confirmation: Metformin (500 mg in Jul hospital discharge vs "
+            "1000 mg in May clinic note; Nov note continues May doses without printing the number)"
+        )
+        evidence.verified_facts_lines.append(f"- Old / stopped strips to return: {stopped}")
+
+    if "followup" in matched_concepts or "progress" in matched_concepts:
+        days = (settings.followup_date - settings.reference_date).days
+        evidence.verified_facts_lines.append(
+            f"- Next visit: {settings.followup_date.isoformat()} ({days} days from "
+            f"{settings.reference_date.isoformat()}); 8-hour fasting blood test (water allowed)."
+        )
+
+    if "allergy" in matched_concepts or "hospital" in matched_concepts:
+        evidence.verified_facts_lines.append(
+            "- Allergy: Penicillin (skin rash), documented in 6 clinic/hospital records."
+        )
+
+    if "vaccines" in matched_concepts or "followup" in matched_concepts:
+        evidence.verified_facts_lines.append(
+            "- Vaccines: Flu shot done 2026-09-15; pneumonia vaccine deferred to 9 Feb discussion."
+        )
+
+    if "kidney" in matched_concepts:
+        evidence.verified_facts_lines.append(
+            "- Last Urine ACR kidney test: 18 mg/g on 2026-02-10 (normal; repeat yearly — worth asking on 9 Feb)."
+        )
+
+    for alert in conflicts.items:
+        if alert.rule_code == "DOC_METFORMIN_DOSE_CONFLICT" and (
+            mentions_metformin or "medicines" in matched_concepts
+        ):
+            evidence.matched_rule_code = alert.rule_code
+            evidence.matched_suggested_question = alert.suggested_question
+            evidence.verified_facts_lines.append(f"- Alert [{alert.severity}]: {alert.title}")
+        elif alert.category == "doc_vs_history" and (
+            any(tok in alert.title.lower() for tok in content_tokens if len(tok) >= 4)
+            or (
+                alert.severity == "urgent"
+                and matched_concepts & {"allergy", "medicines", "symptoms", "eyes"}
+            )
+        ):
+            if not evidence.matched_rule_code:
+                evidence.matched_rule_code = alert.rule_code
+                evidence.matched_suggested_question = alert.suggested_question
+            evidence.verified_facts_lines.append(
+                f"- Active alert [{alert.severity}]: {alert.title}"
+            )
+
+    evidence.has_evidence = bool(
+        evidence.personal_record_lines or evidence.leaflet_lines or evidence.history_lines
+    )
+    return evidence
