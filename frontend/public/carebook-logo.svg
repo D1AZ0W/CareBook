@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 264 56" width="264" height="56" role="img" aria-label="CareBook — Your health, made clear">
+  <g transform="translate(2, 4)">
+    <rect width="48" height="48" rx="12" fill="#0F766E" />
+    <path
+      d="M10.5 20.6c0-1.45 1.18-2.63 2.63-2.63h6.15c1.89 0 3.69.66 4.72 1.76 1.03-1.1 2.83-1.76 4.72-1.76h6.15c1.45 0 2.63 1.18 2.63 2.63v12.9c0 1.05-.86 1.91-1.91 1.91h-6.86c-1.76 0-3.45.62-4.73 1.69-1.28-1.07-2.97-1.69-4.73-1.69h-6.86c-1.05 0-1.91-.86-1.91-1.91V20.6Z"
+      fill="#FAF8F5"
+    />
+    <path d="M24 20.1v16.65" stroke="#0F766E" stroke-opacity="0.28" stroke-width="1.6" stroke-linecap="round" />
+    <path d="M14.6 23.6h6M14.6 27h6M14.6 30.4h4.5M27.4 23.6h6M27.4 27h6M27.4 30.4h4.5" stroke="#0F766E" stroke-opacity="0.45" stroke-width="1.5" stroke-linecap="round" />
+    <path
+      d="M24 22.4c-.3-.24-7.2-5.85-7.2-9.9 0-2.36 1.88-4.2 4.13-4.2 1.33 0 2.53.66 3.07 1.66.54-1 1.74-1.66 3.07-1.66 2.25 0 4.13 1.84 4.13 4.2 0 4.05-6.9 9.66-7.2 9.9Z"
+      fill="#E07A5F"
+      stroke="#FAF8F5"
+      stroke-width="1.6"
+      stroke-linejoin="round"
+    />
+  </g>
+  <text
+    x="62"
+    y="31"
+    font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif"
+    font-size="25"
+    font-weight="600"
+    letter-spacing="-0.02em"
+    fill="#0F766E"
+  >Care<tspan fill="#1E293B">Book</tspan></text>
+  <text
+    x="63"
+    y="47"
+    font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif"
+    font-size="11.5"
+    font-weight="400"
+    fill="#64748B"
+  >Your health, made clear</text>
+</svg>

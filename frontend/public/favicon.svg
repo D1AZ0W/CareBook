@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="CareBook">
+  <rect width="64" height="64" rx="16" fill="#0F766E" />
+  <path
+    d="M14 27.5c0-1.93 1.57-3.5 3.5-3.5h8.2c2.52 0 4.92.88 6.3 2.34 1.38-1.46 3.78-2.34 6.3-2.34h8.2c1.93 0 3.5 1.57 3.5 3.5v17.2c0 1.4-1.15 2.55-2.55 2.55h-9.15c-2.35 0-4.6.82-6.3 2.25-1.7-1.43-3.95-2.25-6.3-2.25h-9.15c-1.4 0-2.55-1.15-2.55-2.55V27.5Z"
+    fill="#FAF8F5"
+  />
+  <path d="M32 26.8v22.2" stroke="#0F766E" stroke-opacity="0.28" stroke-width="2" stroke-linecap="round" />
+  <path d="M19.5 31.5h8M19.5 36h8M19.5 40.5h6M36.5 31.5h8M36.5 36h8M36.5 40.5h6" stroke="#0F766E" stroke-opacity="0.45" stroke-width="2" stroke-linecap="round" />
+  <path
+    d="M32 29.8c-.4-.32-9.6-7.8-9.6-13.2 0-3.15 2.5-5.6 5.5-5.6 1.78 0 3.38.88 4.1 2.22.72-1.34 2.32-2.22 4.1-2.22 3 0 5.5 2.45 5.5 5.6 0 5.4-9.2 12.88-9.6 13.2Z"
+    fill="#E07A5F"
+    stroke="#FAF8F5"
+    stroke-width="2"
+    stroke-linejoin="round"
+  />
+</svg>
