@@ -111,6 +111,102 @@ h3 {
   .card-interactive:hover {
     transform: translateY(-2px);
   }
+
+  .story-tile:hover {
+    transform: translateY(-2px);
+  }
+
+  .story-tile:hover .story-tile-icon {
+    transform: scale(1.06);
+  }
+}
+
+.story-tile {
+  position: relative;
+  overflow: hidden;
+  user-select: none;
+  transition:
+    transform 160ms var(--ease-out-fluid),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease;
+}
+
+.story-tile:active {
+  transform: scale(0.97);
+}
+
+.story-tile-icon {
+  transition:
+    transform 180ms var(--ease-out-fluid),
+    background-color 180ms ease,
+    color 180ms ease;
+}
+
+.story-tile-bar {
+  position: absolute;
+  inset-inline: 0.75rem;
+  bottom: 0;
+  height: 3px;
+  border-radius: 9999px;
+  transform: scaleX(0);
+  transform-origin: center;
+  opacity: 0;
+  transition:
+    transform 200ms var(--ease-out-fluid),
+    opacity 160ms ease;
+}
+
+.story-tile[aria-selected='true'] .story-tile-bar {
+  transform: scaleX(1);
+  opacity: 1;
+}
+
+.story-panel {
+  animation: story-panel-in 200ms var(--ease-out-fluid) both;
+}
+
+.story-stagger > * {
+  opacity: 0;
+  animation: story-item-in 220ms var(--ease-out-fluid) both;
+}
+
+.story-stagger > :nth-child(1) {
+  animation-delay: 0ms;
+}
+
+.story-stagger > :nth-child(2) {
+  animation-delay: 35ms;
+}
+
+.story-stagger > :nth-child(3) {
+  animation-delay: 65ms;
+}
+
+.story-stagger > :nth-child(n + 4) {
+  animation-delay: 90ms;
+}
+
+@keyframes story-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes story-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .chip-rail {
@@ -195,8 +291,18 @@ h3 {
   }
 
   .pressable:active,
-  .card-interactive:hover {
+  .card-interactive:hover,
+  .story-tile:hover,
+  .story-tile:hover .story-tile-icon,
+  .story-tile:active {
     transform: none !important;
+  }
+
+  .story-panel,
+  .story-stagger > * {
+    transform: none !important;
+    animation-name: fade-in;
+    animation-delay: 0ms !important;
   }
 }
 
