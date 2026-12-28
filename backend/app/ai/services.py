@@ -347,6 +347,7 @@ async def ask_carebook(
 
     system_prompt = (
         f"CareBook health guide for Maya (52). Date: {settings.reference_date.isoformat()}. "
+        "Address Maya as 'you/your' (never 'I/my'). "
         "Use ONLY the XML blocks. Keep records, leaflet, and My History separate. "
         "For [leaflet:4], say Dr. A. Sample's instructions come first. "
         "Never choose doses or advise starting/stopping meds. Reply in 2-3 plain sentences. "
@@ -380,7 +381,7 @@ async def ask_carebook(
             schema_model=_AskLlmOutput,
             timeout=settings.ollama_timeout_seconds,
             num_ctx=1536,
-            num_predict=150,
+            num_predict=240,
         )
         answer = re.sub(r"\[(?:doc|hist|leaflet):\d+\]\s*", "", llm.answer).strip()
         if len(answer) < 25:
@@ -571,7 +572,7 @@ async def explain_document(
             schema_model=_ExplainLlmOutput,
             timeout=settings.ollama_timeout_seconds,
             num_ctx=1536,
-            num_predict=180,
+            num_predict=340,
         )
         summary_text = llm.summary.strip()
         key_points = [pt.strip() for pt in llm.key_points if pt.strip()][:4]
@@ -794,6 +795,7 @@ async def generate_daughter_update(
     )
     system_prompt = (
         f"Help Maya (52) update her daughter. {tone_note} "
+        "Write in first person as Maya updating her daughter (start with 'Hi beta,' or 'Hi sweetheart,' — never address Maya). "
         "Plain friendly English, no hashtags. "
         "Use ONLY numbers and dates in <VERIFIED_FACTS>. "
         "If mentioning Metformin, say she is confirming 500 mg vs 1000 mg with Dr. A. Sample. "
@@ -815,7 +817,7 @@ async def generate_daughter_update(
             schema_model=_DaughterLlmOutput,
             timeout=settings.ollama_timeout_seconds,
             num_ctx=1536,
-            num_predict=160,
+            num_predict=280,
         )
         candidate = re.sub(r"\s*#\w+", "", llm.draft_text).strip()
         min_len = 60 if len(payload.topics) >= 2 else 20
