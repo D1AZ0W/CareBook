@@ -122,7 +122,7 @@ function isVisitRelatedAnswer(answer: ChatMessageOut, question: string): boolean
   ) {
     return true;
   }
-  return /\b(appointment|next visit|visit prep|fasting|skip breakfast|empty stomach|coming up)\b/i.test(
+  return /\b(appointment|next visit|visit prep|fasting|skip breakfast|without breakfast|about breakfast|empty stomach|coming up|missed your|book again|reschedule in visit prep)\b/i.test(
     `${question} ${answer.content}`
   );
 }

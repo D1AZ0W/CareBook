@@ -279,6 +279,8 @@ export function PrepPage() {
 
       {activeAppt ? (
         <>
+          {activeAppt.status !== 'missed' && activeAppt.status !== 'cancelled' ? (
+          <>
           {/* Interactive Checklist */}
           <section aria-labelledby="checklist-heading" className="print-card space-y-3 rounded-2xl border border-border-soft bg-paper-surface p-5">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -332,6 +334,8 @@ export function PrepPage() {
           ))}
         </ul>
       </section>
+          </>
+          ) : null}
 
       {/* Doctor Questions List */}
       <section aria-labelledby="questions-heading" className="print-card space-y-4 rounded-2xl border border-border-soft bg-paper-surface p-5">

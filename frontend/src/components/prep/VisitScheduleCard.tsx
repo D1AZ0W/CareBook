@@ -52,6 +52,7 @@ export function VisitScheduleCard({
   const [apptLocation, setApptLocation] = useState('');
   const [apptNotes, setApptNotes] = useState('');
   const [apptFasting, setApptFasting] = useState(false);
+  const [carryOverFromId, setCarryOverFromId] = useState<number | null>(null);
   const [showPastVisits, setShowPastVisits] = useState(false);
   const [outcomeEditingId, setOutcomeEditingId] = useState<number | null>(null);
   const [outcomeStatus, setOutcomeStatus] = useState<AppointmentStatus>('completed');
@@ -81,8 +82,11 @@ export function VisitScheduleCard({
     if (status === 'completed') {
       return { label: 'Attended', className: 'bg-mint-tint text-teal-brand' };
     }
+    if (status === 'missed') {
+      return { label: 'Missed', className: 'bg-amber-soft text-amber-ink' };
+    }
     if (status === 'cancelled') {
-      return { label: 'Did not go', className: 'bg-paper text-muted border border-border-soft' };
+      return { label: 'Cancelled', className: 'bg-paper text-muted border border-border-soft' };
     }
     return { label: 'Not recorded yet', className: 'bg-amber-soft/80 text-amber-ink' };
   };
@@ -102,12 +106,24 @@ export function VisitScheduleCard({
 
   function openCreateAppointment() {
     setOutcomeEditingId(null);
+    setCarryOverFromId(null);
     setFormMode({ mode: 'create' });
     setApptTitle('');
     setApptDate(prep.next_appointment ? prep.followup_date : prep.reference_date);
     setApptLocation('');
     setApptNotes('');
     setApptFasting(false);
+  }
+
+  function openRescheduleMissed(appt: AppointmentOut) {
+    setOutcomeEditingId(null);
+    setCarryOverFromId(appt.id);
+    setFormMode({ mode: 'create' });
+    setApptTitle(appt.title);
+    setApptDate(prep.reference_date);
+    setApptLocation(appt.location);
+    setApptNotes(appt.notes);
+    setApptFasting(appt.fasting_required);
   }
 
   function openOutcomeEditor(appt: AppointmentOut) {
@@ -140,6 +156,7 @@ export function VisitScheduleCard({
 
   function openEditAppointment(appt: AppointmentOut) {
     setOutcomeEditingId(null);
+    setCarryOverFromId(null);
     setFormMode({ mode: 'edit', appointment: appt });
     setApptTitle(appt.title);
     setApptDate(appt.appointment_date);
@@ -172,6 +189,7 @@ export function VisitScheduleCard({
         }
       );
     } else if (activeFormMode?.mode === 'create') {
+      const carriedId = carryOverFromId;
       createAppointment.mutate(
         {
           title,
@@ -179,12 +197,18 @@ export function VisitScheduleCard({
           location: apptLocation.trim(),
           notes: apptNotes.trim(),
           fasting_required: apptFasting,
+          carry_over_from_appointment_id: carriedId,
         },
         {
           onSuccess: (created) => {
             setFormMode(null);
+            setCarryOverFromId(null);
             onSelectAppointment(created.id);
-            notify('New visit added.');
+            notify(
+              carriedId
+                ? 'Replacement appointment scheduled with your unanswered questions.'
+                : 'New visit added.'
+            );
           },
         }
       );
@@ -372,6 +396,30 @@ export function VisitScheduleCard({
           </div>
         </div>
 
+        {activeAppt && (activeAppt.status === 'missed' || activeAppt.status === 'cancelled') ? (
+          <div className="no-print flex flex-col gap-3 rounded-2xl border border-amber-notice/35 bg-amber-soft/80 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <p className="text-base font-semibold text-ink">
+                {activeAppt.status === 'missed'
+                  ? 'You missed this appointment.'
+                  : 'This appointment was cancelled.'}
+              </p>
+              <p className="text-sm text-ink/85">
+                You can schedule a replacement appointment and keep your unanswered questions
+                {unansweredCount > 0 ? ` (${unansweredCount} unanswered).` : '.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => openRescheduleMissed(activeAppt)}
+              className="pressable inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-teal-brand px-4 py-2 text-sm font-semibold text-white hover:bg-teal-brand-hover"
+            >
+              <CalendarPlus className="h-4 w-4" aria-hidden="true" />
+              Reschedule appointment
+            </button>
+          </div>
+        ) : null}
+
         {activeAppt && activeAppt.status === 'completed' ? (
           <div className="no-print space-y-2.5 rounded-2xl border border-teal-brand/20 bg-paper-surface p-4">
             <p className="text-xs font-semibold text-teal-brand">Next steps after this visit</p>
@@ -441,7 +489,8 @@ export function VisitScheduleCard({
                 [
                   { value: 'upcoming', label: 'Not recorded yet' },
                   { value: 'completed', label: 'Attended' },
-                  { value: 'cancelled', label: 'Did not go' },
+                  { value: 'missed', label: 'Missed (did not go)' },
+                  { value: 'cancelled', label: 'Cancelled' },
                 ] as { value: AppointmentStatus; label: string }[]
               ).map((opt) => (
                 <button

@@ -311,7 +311,7 @@ export interface FollowupActionOut {
 }
 
 export type AppointmentSourceType = 'document' | 'my_history';
-export type AppointmentStatus = 'upcoming' | 'completed' | 'cancelled';
+export type AppointmentStatus = 'upcoming' | 'completed' | 'missed' | 'cancelled';
 
 export interface AppointmentOut {
   id: number;
@@ -338,6 +338,7 @@ export interface AppointmentCreate {
   location?: string;
   notes?: string;
   fasting_required?: boolean;
+  carry_over_from_appointment_id?: number | null;
 }
 
 export interface AppointmentUpdate {
