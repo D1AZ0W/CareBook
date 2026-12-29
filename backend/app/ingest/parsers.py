@@ -1346,7 +1346,8 @@ def parse_document(pdf: LoadedPDF, reference_date: date) -> ParsedDocument:
                         status=status,
                         details=(
                             f"Last recorded on {doc_date} ({acr_obs.value_text} {acr_obs.unit}, "
-                            "normal). Ask on 9 Feb whether a repeat urine test is due."
+                            "normal). Ask at your upcoming clinic visit whether a repeat urine "
+                            "test is due."
                         ),
                         source_quote=acr_obs.source_quote,
                     )

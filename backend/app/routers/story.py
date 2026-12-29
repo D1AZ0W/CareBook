@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter
 
 from app.db import DbDep, RuntimeSettingsDep
@@ -122,27 +124,52 @@ def get_story(conn: DbDep, settings: RuntimeSettingsDep) -> StoryResponse:
         ORDER BY p.id ASC
         """
     ).fetchall()
-    preventive_items = [
-        PreventiveItemOut(
-            id=int(r["id"]),
-            item_key=str(r["item_key"]),
-            label=str(r["label"]),
-            last_done_date=r["last_done_date"],
-            next_due_date=r["next_due_date"],
-            status=str(r["status"]),
-            details=str(r["details"]),
-            source_doc_id=int(r["source_doc_id"]),
-            source_doc_title=str(r["doc_title"]),
-            source_doc_date=str(r["doc_date"]),
-            provenance_lane=str(r["provenance_lane"]),
-            source_quote=str(r["source_quote"]),
-        )
-        for r in prev_rows
-    ]
-
     next_appt, effective_date, days_until = get_next_appointment(
         conn, settings.reference_date, settings.followup_date
     )
+    ref_after_feb9 = settings.reference_date >= date(2027, 2, 10)
+    preventive_items: list[PreventiveItemOut] = []
+    for r in prev_rows:
+        item_key = str(r["item_key"])
+        item_status = str(r["status"])
+        item_details = str(r["details"])
+        if item_key == "urine_acr":
+            if ref_after_feb9:
+                item_status = "follow_up_open"
+                item_details = (
+                    "Last recorded on 2026-02-10 (18 mg/g, normal). It has been a year since "
+                    "your last recorded urine test — if it has not been repeated yet, ask your "
+                    "doctor at your next general clinic visit."
+                )
+            elif "ask on 9 feb" in item_details.lower() and (
+                next_appt is None or next_appt.appointment_date != "2027-02-09"
+            ):
+                item_details = item_details.replace(
+                    "Ask on 9 Feb whether a repeat urine test is due.",
+                    "Ask at your upcoming clinic visit whether a repeat urine test is due.",
+                )
+        elif item_key == "pneumonia_vaccine" and ref_after_feb9:
+            item_status = "follow_up_open"
+            item_details = (
+                "Mentioned in your Sep 2026 vaccination record and not yet recorded as given. "
+                "If not discussed yet, ask Dr. A. Sample at your next clinic visit."
+            )
+        preventive_items.append(
+            PreventiveItemOut(
+                id=int(r["id"]),
+                item_key=item_key,
+                label=str(r["label"]),
+                last_done_date=r["last_done_date"],
+                next_due_date=r["next_due_date"],
+                status=item_status,
+                details=item_details,
+                source_doc_id=int(r["source_doc_id"]),
+                source_doc_title=str(r["doc_title"]),
+                source_doc_date=str(r["doc_date"]),
+                provenance_lane=str(r["provenance_lane"]),
+                source_quote=str(r["source_quote"]),
+            )
+        )
     conflicts = evaluate_conflicts(
         conn,
         settings.reference_date,

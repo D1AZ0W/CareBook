@@ -448,13 +448,32 @@ def test_expired_appointment_clears_upcoming_state_and_records_outcome(client) -
     assert "1 days" not in visit_rule["message"].lower()
     assert "8 hours" not in visit_rule["message"].lower()
 
-    # Maya can record what happened on the expired visit without assuming attendance
+    # Maya can record what happened on the expired visit without overwriting original notes
     feb_id = prep["appointments"][0]["id"]
+    orig_notes = prep["appointments"][0]["notes"]
+    assert orig_notes
     assert prep["appointments"][0]["status"] == "upcoming"
     recorded = client.patch(
         f"/api/v1/prep/appointments/{feb_id}",
-        json={"status": "completed", "notes": "Doctor confirmed Metformin 1000 mg."},
+        json={"status": "completed", "outcome_notes": "Doctor confirmed Metformin 1000 mg."},
     )
     assert recorded.status_code == 200
     assert recorded.json()["status"] == "completed"
-    assert recorded.json()["notes"] == "Doctor confirmed Metformin 1000 mg."
+    assert recorded.json()["outcome_notes"] == "Doctor confirmed Metformin 1000 mg."
+    assert recorded.json()["notes"] == orig_notes
+
+    # Clearing outcome_notes still leaves original pre-visit instructions untouched
+    cleared = client.patch(
+        f"/api/v1/prep/appointments/{feb_id}",
+        json={"outcome_notes": ""},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["outcome_notes"] == ""
+    assert cleared.json()["notes"] == orig_notes
+
+    # Yearly checks become neutral open follow-ups once Feb 9 passes
+    story = client.get("/api/v1/story").json()
+    acr = next(p for p in story["preventive_items"] if p["item_key"] == "urine_acr")
+    assert acr["status"] == "follow_up_open"
+    assert "9 feb" not in acr["details"].lower()
+    assert "if it has not been repeated yet" in acr["details"].lower()

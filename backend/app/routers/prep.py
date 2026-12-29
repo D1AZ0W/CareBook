@@ -305,6 +305,12 @@ def update_appointment(
         payload.location.strip() if payload.location is not None else str(existing["location"])
     )
     new_notes = payload.notes.strip() if payload.notes is not None else str(existing["notes"])
+    existing_outcome = (
+        str(existing["outcome_notes"] or "") if "outcome_notes" in existing.keys() else ""  # noqa: SIM118
+    )
+    new_outcome_notes = (
+        payload.outcome_notes.strip() if payload.outcome_notes is not None else existing_outcome
+    )
     new_fasting = (
         (1 if payload.fasting_required else 0)
         if payload.fasting_required is not None
@@ -321,7 +327,8 @@ def update_appointment(
             """
             UPDATE appointments
             SET title = ?, appointment_date = ?, location = ?, notes = ?,
-                fasting_required = ?, status = ?, original_doc_date = ?, updated_at = ?
+                outcome_notes = ?, fasting_required = ?, status = ?,
+                original_doc_date = ?, updated_at = ?
             WHERE id = ?
             """,
             (
@@ -329,6 +336,7 @@ def update_appointment(
                 new_date,
                 new_location,
                 new_notes,
+                new_outcome_notes,
                 new_fasting,
                 new_status,
                 original_doc_date,

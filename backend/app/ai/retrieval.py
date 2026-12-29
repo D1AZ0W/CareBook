@@ -554,26 +554,63 @@ def retrieve_evidence(
         ):
             _ensure_doc_cite(doc_id, quote, prioritize=True)
 
-    if "followup" in matched_concepts and 10 not in seen_doc_ids:
-        drow = _doc_citation_row(conn, 10)
-        if drow:
-            seen_doc_ids.add(10)
-            quote = (
-                "Next visit 2027-02-09, with a fasting blood test. "
-                "Do not eat for 8 hours before the test. Water is allowed."
+    next_appt, effective_date, days = get_next_appointment(
+        conn, settings.reference_date, settings.followup_date
+    )
+
+    if "followup" in matched_concepts:
+        if next_appt is not None and next_appt.source_type == "document" and 10 not in seen_doc_ids:
+            drow = _doc_citation_row(conn, 10)
+            if drow:
+                seen_doc_ids.add(10)
+                quote = (
+                    "Next visit 2027-02-09, with a fasting blood test. "
+                    "Do not eat for 8 hours before the test. Water is allowed."
+                )
+                _register_citation(
+                    evidence,
+                    "doc:10",
+                    AiCitation(
+                        source_type="document",
+                        label=str(drow["title"]),
+                        date=str(drow["doc_date"]),
+                        excerpt=quote,
+                        doc_id=10,
+                    ),
+                    f"[doc:10] {drow['title']} ({drow['doc_date']}): {quote}",
+                    "document",
+                )
+        elif next_appt is not None and next_appt.source_type == "my_history":
+            if "doc:10" in evidence.citations_by_id:
+                existing_c = evidence.citations_by_id["doc:10"]
+                evidence.citations_by_id["doc:10"] = existing_c.model_copy(
+                    update={"label": f"Previous visit record · {existing_c.label}"}
+                )
+            fast_excerpt = (
+                "fasting blood test (8 hours, water allowed)"
+                if next_appt.fasting_required
+                else "no fasting required"
             )
+            loc_part = f" at {next_appt.location}" if next_appt.location else ""
+            appt_cid = f"hist:appt_{next_appt.id}"
             _register_citation(
                 evidence,
-                "doc:10",
+                appt_cid,
                 AiCitation(
-                    source_type="document",
-                    label=str(drow["title"]),
-                    date=str(drow["doc_date"]),
-                    excerpt=quote,
-                    doc_id=10,
+                    source_type="my_history",
+                    label=f"My History · Upcoming visit: {next_appt.title}",
+                    date=next_appt.appointment_date,
+                    excerpt=f"{next_appt.title} on {next_appt.appointment_date}{loc_part} — {fast_excerpt}.",
                 ),
-                f"[doc:10] {drow['title']} ({drow['doc_date']}): {quote}",
-                "document",
+                f"[{appt_cid}] Upcoming visit {next_appt.title} ({next_appt.appointment_date}): {fast_excerpt}",
+                "my_history",
+            )
+            evidence.ordered_citation_ids.remove(appt_cid)
+            evidence.ordered_citation_ids.insert(0, appt_cid)
+        elif next_appt is None and "doc:10" in evidence.citations_by_id:
+            existing_c = evidence.citations_by_id["doc:10"]
+            evidence.citations_by_id["doc:10"] = existing_c.model_copy(
+                update={"label": f"Previous visit record · {existing_c.label}"}
             )
 
     specific_med_terms = (
@@ -661,9 +698,6 @@ def retrieve_evidence(
         _register_citation(evidence, cite_id, citation, line, "my_history")
 
     # 3. Attach compact pre-computed deterministic facts & alerts
-    next_appt, effective_date, days = get_next_appointment(
-        conn, settings.reference_date, settings.followup_date
-    )
     conflicts = evaluate_conflicts(
         conn,
         settings.reference_date,
@@ -732,15 +766,25 @@ def retrieve_evidence(
         evidence.verified_facts_lines.append(f"- Old / stopped strips to return: {stopped}")
 
     if "followup" in matched_concepts or "progress" in matched_concepts:
-        fasting_text = (
-            "8-hour fasting blood test (water allowed)."
-            if (next_appt is None or next_appt.fasting_required)
-            else "no fasting required."
-        )
-        evidence.verified_facts_lines.append(
-            f"- Next visit: {effective_date.isoformat()} ({days} days from "
-            f"{settings.reference_date.isoformat()}); {fasting_text}"
-        )
+        if next_appt is None:
+            evidence.verified_facts_lines.append(
+                f"- Next visit: No upcoming appointment scheduled as of "
+                f"{settings.reference_date.isoformat()}; earlier {effective_date.isoformat()} "
+                "visit date has passed and prior fasting instructions no longer apply."
+            )
+        else:
+            countdown_phrase = (
+                "today" if days == 0 else ("1 day away" if days == 1 else f"{days} days away")
+            )
+            fasting_text = (
+                "8-hour fasting blood test (water allowed)."
+                if next_appt.fasting_required
+                else "no fasting required."
+            )
+            evidence.verified_facts_lines.append(
+                f"- Next visit ({next_appt.title}): {effective_date.isoformat()} "
+                f"({countdown_phrase} from {settings.reference_date.isoformat()}); {fasting_text}"
+            )
 
     if "hospital" in matched_concepts:
         evidence.verified_facts_lines.append(

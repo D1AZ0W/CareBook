@@ -18,6 +18,9 @@ def row_to_appointment(row: sqlite3.Row) -> AppointmentOut:
         appointment_date=str(row["appointment_date"]),
         location=str(row["location"]),
         notes=str(row["notes"]),
+        outcome_notes=(
+            str(row["outcome_notes"] or "") if "outcome_notes" in row.keys() else ""  # noqa: SIM118
+        ),
         fasting_required=bool(row["fasting_required"]),
         source_type=str(row["source_type"]),
         source_doc_id=row["source_doc_id"],

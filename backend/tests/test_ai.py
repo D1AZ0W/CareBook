@@ -732,3 +732,49 @@ def test_daughter_update_excludes_expired_visit_and_eye_visit_vaccine(client) ->
     assert "9 feb 2027" not in after_text
     assert "1 days past" not in after_text
     assert "fasting" not in after_text
+
+
+def test_ask_uses_live_schedule_for_expired_and_custom_appointments(client) -> None:
+    # 1. Advance to 10 Feb 2027 with no upcoming appointment scheduled
+    client.put("/api/v1/demo/reference-date", json={"reference_date": "2027-02-10"})
+    expired_resp = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "When is my next appointment? Do I need to fast?"},
+    )
+    assert expired_resp.status_code == 200
+    exp_data = expired_resp.json()
+    exp_answer = exp_data["answer"].lower()
+    assert "do not have an upcoming appointment" in exp_answer
+    assert "9 feb 2027" in exp_answer
+    assert "yesterday" in exp_answer
+    assert "no longer apply" in exp_answer
+    assert "you need an 8-hour fasting" not in exp_answer
+    assert exp_data["used_fallback"] is False
+    if exp_data["citations"]:
+        assert all("Previous visit record" in c["label"] for c in exp_data["citations"])
+
+    # 2. Book a non-fasting Eye review on 10 Mar 2027
+    eye = client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Eye review",
+            "appointment_date": "2027-03-10",
+            "location": "Tea Clinic",
+            "fasting_required": False,
+        },
+    )
+    assert eye.status_code == 201
+    mar_resp = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "When is my next appointment? Do I need to fast?"},
+    )
+    assert mar_resp.status_code == 200
+    mar_data = mar_resp.json()
+    mar_answer = mar_data["answer"].lower()
+    assert "eye review" in mar_answer
+    assert "2027-03-10" in mar_answer
+    assert "no fasting is needed" in mar_answer
+    assert len(mar_data["citations"]) == 1
+    assert mar_data["citations"][0]["source_type"] == "my_history"
+    assert "Eye review" in mar_data["citations"][0]["label"]
+    assert all(c["doc_id"] != 10 for c in mar_data["citations"])

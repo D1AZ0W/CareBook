@@ -293,6 +293,7 @@ class AppointmentOut(BaseModel):
     appointment_date: str
     location: str
     notes: str
+    outcome_notes: str = ""
     fasting_required: bool
     source_type: AppointmentSourceType
     source_doc_id: int | None = None
@@ -323,6 +324,7 @@ class AppointmentUpdate(BaseModel):
     appointment_date: str | None = None
     location: str | None = None
     notes: str | None = None
+    outcome_notes: str | None = None
     fasting_required: bool | None = None
     status: AppointmentStatus | None = None
 

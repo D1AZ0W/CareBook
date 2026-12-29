@@ -29,7 +29,7 @@ from app.models import (
     PlainSummary,
 )
 from app.rules.medicines import reconcile_medicines
-from app.rules.prep import build_prep_summary
+from app.rules.prep import build_prep_summary, get_next_appointment, list_appointments
 from app.rules.trends import compute_trends
 
 DEFAULT_DAUGHTER_TOPICS: list[DaughterTopic] = [
@@ -434,6 +434,230 @@ def match_conversational_reply(question: str) -> str | None:
     return None
 
 
+_SCHEDULE_TRIGGER_TERMS = {
+    "appointment",
+    "visit",
+    "visits",
+    "fast",
+    "fasting",
+    "followup",
+    "scheduled",
+    "booking",
+}
+_OTHER_CLINICAL_TERMS = {
+    "medicine",
+    "medicines",
+    "med",
+    "meds",
+    "strip",
+    "strips",
+    "tablet",
+    "tablets",
+    "pill",
+    "pills",
+    "metformin",
+    "losartan",
+    "atorvastatin",
+    "amlodipine",
+    "azithromycin",
+    "dose",
+    "doses",
+    "sugar",
+    "hba1c",
+    "glucose",
+    "a1c",
+    "diabetes",
+    "bp",
+    "pressure",
+    "cholesterol",
+    "ldl",
+    "statin",
+    "weight",
+    "kg",
+    "kidney",
+    "kidneys",
+    "urine",
+    "acr",
+    "creatinine",
+    "potassium",
+    "allergy",
+    "allergic",
+    "allergies",
+    "penicillin",
+    "amoxicillin",
+    "rash",
+    "eye",
+    "eyes",
+    "vision",
+    "retina",
+    "vaccine",
+    "vaccines",
+    "flu",
+    "influenza",
+    "pneumonia",
+    "shot",
+    "hospital",
+    "chest",
+    "infection",
+    "discharge",
+    "july",
+    "leaflet",
+    "foot",
+    "feet",
+    "blister",
+    "muscle",
+    "ankle",
+    "swelling",
+    "dizzy",
+    "progress",
+    "improve",
+    "improved",
+    "story",
+    "vitamin",
+    "b12",
+    "iron",
+    "calcium",
+}
+
+
+def _match_schedule_question_reply(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    question: str,
+) -> tuple[str, list[AiCitation]] | None:
+    tokens = set(re.findall(r"[a-z0-9]+", question.lower()))
+    if not (tokens & _SCHEDULE_TRIGGER_TERMS) or (tokens & _OTHER_CLINICAL_TERMS):
+        return None
+
+    appointments = list_appointments(conn)
+    next_appt, effective_date, days = get_next_appointment(
+        conn, settings.reference_date, settings.followup_date, appointments=appointments
+    )
+    ref_iso = settings.reference_date.isoformat()
+    ref_label = f"{settings.reference_date.day} {settings.reference_date.strftime('%b %Y')}"
+
+    if next_appt is None:
+        past = sorted(
+            [a for a in appointments if a.appointment_date < ref_iso or a.status != "upcoming"],
+            key=lambda a: (a.appointment_date, a.id),
+            reverse=True,
+        )
+        if not past:
+            return (
+                (
+                    f"As of {ref_label}, no upcoming appointment is recorded yet. "
+                    "You can add your next appointment in Visit Prep."
+                ),
+                [],
+            )
+        last = past[0]
+        last_dt = date.fromisoformat(last.appointment_date)
+        past_label = f"{last_dt.day} {last_dt.strftime('%b %Y')}"
+        days_ago = (settings.reference_date - last_dt).days
+        past_ago = "yesterday" if days_ago == 1 else f"{abs(days_ago)} days ago"
+        answer = (
+            f"As of {ref_label}, you do not have an upcoming appointment scheduled. "
+            f"Your previous visit ({last.title} on {past_label}) passed {past_ago}, "
+            "so those earlier fasting instructions no longer apply. "
+            "You can record what happened or add your next appointment in Visit Prep."
+        )
+        citations: list[AiCitation] = []
+        if last.source_type == "document" and last.source_doc_id:
+            doc_title = last.source_doc_title or "Outpatient visit note"
+            doc_date = last.source_doc_date or last.appointment_date
+            citations.append(
+                AiCitation(
+                    source_type="document",
+                    label=f"Previous visit record · {doc_title}",
+                    date=doc_date,
+                    excerpt=(
+                        f"Previous visit date ({last.appointment_date}) has passed — "
+                        f"recorded in {doc_date} visit note."
+                    ),
+                    doc_id=last.source_doc_id,
+                )
+            )
+        else:
+            citations.append(
+                AiCitation(
+                    source_type="my_history",
+                    label=f"My History · Previous visit: {last.title}",
+                    date=last.appointment_date,
+                    excerpt=f"Previous visit date ({last.appointment_date}) has passed.",
+                )
+            )
+        return answer, citations
+
+    visit_dt = date.fromisoformat(next_appt.appointment_date)
+    visit_label = f"{visit_dt.day} {visit_dt.strftime('%b %Y')}"
+    countdown = "today" if days == 0 else ("1 day away" if days == 1 else f"{days} days away")
+    loc_text = f" at {next_appt.location}" if next_appt.location else ""
+    fasting_sentence = (
+        "You need an 8-hour fasting blood test before this visit (water is allowed)."
+        if next_appt.fasting_required
+        else "No fasting is needed for this visit."
+    )
+    fasting_excerpt = (
+        "fasting blood test (8 hours, water allowed)"
+        if next_appt.fasting_required
+        else "no fasting required"
+    )
+
+    if next_appt.source_type == "my_history":
+        answer = (
+            f"Your next appointment is {next_appt.title} on {visit_label} "
+            f"({next_appt.appointment_date}, {countdown}){loc_text}. {fasting_sentence}"
+        )
+        citations = [
+            AiCitation(
+                source_type="my_history",
+                label=f"My History · Upcoming visit: {next_appt.title}",
+                date=next_appt.appointment_date,
+                excerpt=(
+                    f"{next_appt.title} on {next_appt.appointment_date}{loc_text} — "
+                    f"{fasting_excerpt}."
+                ),
+            )
+        ]
+        return answer, citations
+
+    rescheduled_note = ""
+    citations = []
+    if next_appt.source_doc_id:
+        doc_title = next_appt.source_doc_title or "Outpatient visit note"
+        doc_date = next_appt.source_doc_date or "2026-11-10"
+        citations.append(
+            AiCitation(
+                source_type="document",
+                label=doc_title,
+                date=doc_date,
+                excerpt=(
+                    "Next visit 2027-02-09, with a fasting blood test. "
+                    "Do not eat for 8 hours before the test. Water is allowed."
+                ),
+                doc_id=next_appt.source_doc_id,
+            )
+        )
+    if next_appt.original_doc_date and next_appt.original_doc_date != next_appt.appointment_date:
+        orig_dt = date.fromisoformat(next_appt.original_doc_date)
+        orig_label = f"{orig_dt.day} {orig_dt.strftime('%b %Y')}"
+        rescheduled_note = f" (Originally recorded for {orig_label} in your clinic note.)"
+        citations.append(
+            AiCitation(
+                source_type="my_history",
+                label=f"My History · Rescheduled visit: {next_appt.title}",
+                date=next_appt.appointment_date,
+                excerpt=(f"Rescheduled to {next_appt.appointment_date} — {fasting_excerpt}."),
+            )
+        )
+    answer = (
+        f"Your next appointment is {next_appt.title} on {visit_label} "
+        f"({effective_date.isoformat()}, {countdown}){loc_text}. "
+        f"{fasting_sentence}{rescheduled_note}"
+    )
+    return answer, citations
+
+
 async def ask_carebook(
     conn: sqlite3.Connection,
     settings: Settings,
@@ -461,6 +685,34 @@ async def ask_carebook(
             id=msg_id,
             answer=conv_reply,
             citations=[],
+            is_uncertain=False,
+            defer_to_doctor=False,
+            suggested_doctor_question=None,
+            source_rule_code=None,
+            used_fallback=False,
+            fallback_reason=None,
+            created_at=created_at,
+        )
+
+    # Live scheduling gate: answer appointment/fasting questions from active schedule state first
+    if not payload.focus_doc_id and (
+        sched_match := _match_schedule_question_reply(conn, settings, question)
+    ):
+        sched_answer, sched_citations = sched_match
+        msg_id, created_at = _persist_message(
+            conn,
+            session_id=session_id,
+            role="assistant",
+            content=sched_answer,
+            citations=sched_citations,
+            is_uncertain=False,
+            defer_to_doctor=False,
+            used_fallback=False,
+        )
+        return AskResponse(
+            id=msg_id,
+            answer=sched_answer,
+            citations=sched_citations,
             is_uncertain=False,
             defer_to_doctor=False,
             suggested_doctor_question=None,

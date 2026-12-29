@@ -175,6 +175,7 @@ CREATE TABLE IF NOT EXISTS appointments (
     appointment_date TEXT NOT NULL,
     location TEXT NOT NULL DEFAULT '',
     notes TEXT NOT NULL DEFAULT '',
+    outcome_notes TEXT NOT NULL DEFAULT '',
     fasting_required INTEGER NOT NULL DEFAULT 0,
     source_type TEXT NOT NULL CHECK(source_type IN ('document', 'my_history')),
     source_doc_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
@@ -264,6 +265,9 @@ def init_schema(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE daughter_update_drafts ADD COLUMN context_key TEXT NOT NULL DEFAULT ''"
         )
+    appt_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(appointments)").fetchall()}
+    if "outcome_notes" not in appt_cols:
+        conn.execute("ALTER TABLE appointments ADD COLUMN outcome_notes TEXT NOT NULL DEFAULT ''")
     conn.commit()
 
 
