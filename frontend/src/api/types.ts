@@ -328,6 +328,7 @@ export interface AppointmentOut {
   original_doc_date: string | null;
   is_primary: boolean;
   status: AppointmentStatus;
+  unanswered_question_count?: number;
   created_at: string;
   updated_at: string;
 }

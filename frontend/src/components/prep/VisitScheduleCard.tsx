@@ -57,6 +57,7 @@ export function VisitScheduleCard({
   const [outcomeEditingId, setOutcomeEditingId] = useState<number | null>(null);
   const [outcomeStatus, setOutcomeStatus] = useState<AppointmentStatus>('completed');
   const [outcomeNotes, setOutcomeNotes] = useState('');
+  const [pendingRemoveAppt, setPendingRemoveAppt] = useState<AppointmentOut | null>(null);
 
   const appointments = prep.appointments ?? [];
   const isPastAppt = (a: AppointmentOut) =>
@@ -215,38 +216,93 @@ export function VisitScheduleCard({
     }
   }
 
-  function handleDeleteAppointment(appt: AppointmentOut) {
-    deleteAppointment.mutate(appt.id, {
-      onSuccess: () => {
-        if (formMode?.mode === 'edit' && formMode.appointment.id === appt.id) {
-          setFormMode(null);
-        }
-        if (selectedAppointmentId === appt.id) {
-          onSelectAppointment(null);
-        }
-        notify(`Removed “${appt.title}”.`, 'success', {
-          label: 'Undo',
-          onClick: () => {
-            createAppointment.mutate(
-              {
-                title: appt.title,
-                appointment_date: appt.appointment_date,
-                location: appt.location,
-                notes: appt.notes,
-                fasting_required: appt.fasting_required,
-              },
-              {
-                onSuccess: (restored) => {
-                  onSelectAppointment(restored.id);
-                  notify(`Restored “${restored.title}”.`);
-                },
-              }
+  function confirmDeleteAppointment(
+    appt: AppointmentOut,
+    questionAction: 'keep' | 'return' | 'delete',
+    returnToAppointmentId?: number | null
+  ) {
+    deleteAppointment.mutate(
+      { id: appt.id, questionAction, returnToAppointmentId },
+      {
+        onSuccess: (res) => {
+          setPendingRemoveAppt(null);
+          if (formMode?.mode === 'edit' && formMode.appointment.id === appt.id) {
+            setFormMode(null);
+          }
+          if (selectedAppointmentId === appt.id) {
+            onSelectAppointment(null);
+          }
+          const preserved = res.preserved_questions ?? 0;
+          if (questionAction === 'keep' && preserved > 0) {
+            const target = res.target_appointment_id
+              ? appointments.find((a) => a.id === res.target_appointment_id)
+              : null;
+            notify(
+              target
+                ? `Removed “${appt.title}” — kept ${preserved} ${preserved === 1 ? 'question' : 'questions'} for ${target.title}.`
+                : `Removed “${appt.title}” — saved ${preserved} ${preserved === 1 ? 'question' : 'questions'} for your next visit.`
             );
-          },
-        });
-      },
-    });
+            return;
+          }
+          if (questionAction === 'return' && preserved > 0) {
+            const target = res.target_appointment_id
+              ? appointments.find((a) => a.id === res.target_appointment_id)
+              : null;
+            notify(
+              target
+                ? `Removed “${appt.title}” — returned ${preserved} ${preserved === 1 ? 'question' : 'questions'} to ${target.title}.`
+                : `Removed “${appt.title}” — kept ${preserved} ${preserved === 1 ? 'question' : 'questions'}.`
+            );
+            return;
+          }
+          notify(`Removed “${appt.title}”.`, 'success', {
+            label: 'Undo',
+            onClick: () => {
+              createAppointment.mutate(
+                {
+                  title: appt.title,
+                  appointment_date: appt.appointment_date,
+                  location: appt.location,
+                  notes: appt.notes,
+                  fasting_required: appt.fasting_required,
+                },
+                {
+                  onSuccess: (restored) => {
+                    onSelectAppointment(restored.id);
+                    notify(`Restored “${restored.title}”.`);
+                  },
+                }
+              );
+            },
+          });
+        },
+      }
+    );
   }
+
+  function handleDeleteAppointment(appt: AppointmentOut) {
+    const qCount = Math.max(
+      appt.unanswered_question_count ?? 0,
+      appt.id === activeAppt?.id ? unansweredCount : 0
+    );
+    if (qCount > 0) {
+      setPendingRemoveAppt(appt);
+      return;
+    }
+    confirmDeleteAppointment(appt, 'keep');
+  }
+
+  const pendingRemoveCount = pendingRemoveAppt
+    ? Math.max(
+        pendingRemoveAppt.unanswered_question_count ?? 0,
+        pendingRemoveAppt.id === activeAppt?.id ? unansweredCount : 0
+      )
+    : 0;
+  const returnTargetAppt = pendingRemoveAppt
+    ? appointments.find((a) => a.id !== pendingRemoveAppt.id && a.source_type === 'document') ??
+      appointments.find((a) => a.id !== pendingRemoveAppt.id && isPastAppt(a)) ??
+      null
+    : null;
 
   return (
     <>
@@ -831,6 +887,75 @@ export function VisitScheduleCard({
             </ul>
           ) : null}
         </section>
+      ) : null}
+
+      {pendingRemoveAppt ? (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
+          role="presentation"
+          onClick={() => setPendingRemoveAppt(null)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setPendingRemoveAppt(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="remove-appt-title"
+            className="w-full max-w-md space-y-4 rounded-3xl border border-border-soft bg-paper-surface p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1.5">
+              <h2 id="remove-appt-title" className="text-lg font-semibold text-ink">
+                Keep your saved questions?
+              </h2>
+              <p className="text-sm leading-relaxed text-ink/85">
+                <strong className="font-semibold text-ink">{pendingRemoveAppt.title}</strong> has{' '}
+                {pendingRemoveCount} unanswered{' '}
+                {pendingRemoveCount === 1 ? 'question' : 'questions'}. Removing this date will not
+                lose them unless you choose to delete them too.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={deleteAppointment.isPending}
+                onClick={() => confirmDeleteAppointment(pendingRemoveAppt, 'keep')}
+                className="pressable min-h-11 w-full rounded-xl bg-teal-brand px-4 py-2 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-50"
+              >
+                Keep for next visit
+              </button>
+              {returnTargetAppt ? (
+                <button
+                  type="button"
+                  disabled={deleteAppointment.isPending}
+                  onClick={() =>
+                    confirmDeleteAppointment(pendingRemoveAppt, 'return', returnTargetAppt.id)
+                  }
+                  className="pressable min-h-11 w-full rounded-xl border border-teal-brand/30 bg-mint-tint px-4 py-2 text-sm font-semibold text-teal-brand hover:bg-teal-brand/10 disabled:opacity-50"
+                >
+                  Return to {returnTargetAppt.title} (
+                  {formatClinicalDate(returnTargetAppt.appointment_date)})
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={deleteAppointment.isPending}
+                onClick={() => confirmDeleteAppointment(pendingRemoveAppt, 'delete')}
+                className="pressable min-h-11 w-full rounded-xl border border-urgent-ink/25 bg-paper px-4 py-2 text-sm font-medium text-urgent-ink hover:bg-urgent-soft disabled:opacity-50"
+              >
+                Delete questions too
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingRemoveAppt(null)}
+                className="pressable min-h-10 w-full rounded-xl px-4 py-2 text-sm font-medium text-muted hover:text-ink"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </>
   );

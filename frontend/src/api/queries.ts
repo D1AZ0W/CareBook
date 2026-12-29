@@ -520,13 +520,42 @@ export function useUpdateAppointment() {
   });
 }
 
+export type DeleteAppointmentInput =
+  | number
+  | {
+      id: number;
+      questionAction?: 'keep' | 'return' | 'delete';
+      returnToAppointmentId?: number | null;
+    };
+
+export interface DeleteAppointmentResponse {
+  deleted_id: number;
+  preserved_questions?: number;
+  target_appointment_id?: number | null;
+}
+
 export function useDeleteAppointment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: number) =>
-      fetchJson<{ deleted_id: number }>(`/api/v1/prep/appointments/${id}`, {
-        method: 'DELETE',
-      }),
+    mutationFn: (input: DeleteAppointmentInput) => {
+      const id = typeof input === 'number' ? input : input.id;
+      const params = new URLSearchParams();
+      if (typeof input !== 'number') {
+        if (input.questionAction) {
+          params.set('question_action', input.questionAction);
+        }
+        if (input.returnToAppointmentId) {
+          params.set('return_to_appointment_id', String(input.returnToAppointmentId));
+        }
+      }
+      const qs = params.toString();
+      return fetchJson<DeleteAppointmentResponse>(
+        `/api/v1/prep/appointments/${id}${qs ? `?${qs}` : ''}`,
+        {
+          method: 'DELETE',
+        }
+      );
+    },
     onSuccess: () => invalidateVisitSchedule(qc),
   });
 }

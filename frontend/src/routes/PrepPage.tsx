@@ -277,9 +277,9 @@ export function PrepPage() {
         onSelectAppointment={setSelectedAppointmentId}
       />
 
-      {activeAppt ? (
+      {activeAppt || prep.questions.length > 0 ? (
         <>
-          {activeAppt.status !== 'missed' && activeAppt.status !== 'cancelled' ? (
+          {activeAppt && activeAppt.status !== 'missed' && activeAppt.status !== 'cancelled' ? (
           <>
           {/* Interactive Checklist */}
           <section aria-labelledby="checklist-heading" className="print-card space-y-3 rounded-2xl border border-border-soft bg-paper-surface p-5">
@@ -340,16 +340,24 @@ export function PrepPage() {
       {/* Doctor Questions List */}
       <section aria-labelledby="questions-heading" className="print-card space-y-4 rounded-2xl border border-border-soft bg-paper-surface p-5">
         <div className="print-only border-b border-border-soft pb-2 text-xs font-medium text-muted">
-          Maya Example · {activeAppt?.title ?? 'Visit Prep'} ·{' '}
-          {formatClinicalDate(activeAppt?.appointment_date ?? prep.followup_date)}
+          Maya Example · {activeAppt?.title ?? 'Saved questions for next visit'}
+          {activeAppt ? ` · ${formatClinicalDate(activeAppt.appointment_date)}` : ''}
           {activeAppt?.location ? ` · ${activeAppt.location}` : ''}
         </div>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="questions-heading" className="text-xl font-semibold text-ink">
-            Questions for {activeAppt?.title ?? 'your visit'} ({prep.questions.length})
+            {activeAppt
+              ? `Questions for ${activeAppt.title} (${prep.questions.length})`
+              : `Saved questions for your next visit (${prep.questions.length})`}
           </h2>
+          {!activeAppt ? (
+            <p className="text-xs text-muted">
+              These stay saved and attach automatically when you add your next appointment.
+            </p>
+          ) : null}
         </div>
 
+        {activeAppt ? (
         <form onSubmit={handleAddCustomQuestion} className="no-print flex flex-col gap-2 sm:flex-row">
           <label htmlFor="new-question" className="sr-only">
             Add a question for {activeAppt?.title ?? 'this visit'}
@@ -372,6 +380,7 @@ export function PrepPage() {
             Add question
           </button>
         </form>
+        ) : null}
 
         <ul className="space-y-3">
           {prep.questions.map((q) => (
@@ -455,7 +464,7 @@ export function PrepPage() {
           ))}
         </ul>
 
-        {prep.suggested_questions.length > 0 ? (
+        {activeAppt && prep.suggested_questions.length > 0 ? (
           <div className="no-print border-t border-border-soft pt-4">
             <h3 className="text-sm font-semibold text-ink">
               Suggested from your records &amp; history
