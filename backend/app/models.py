@@ -280,7 +280,7 @@ class PrepChecklistUpdate(BaseModel):
 
 
 AppointmentSourceType = Literal["document", "my_history"]
-AppointmentStatus = Literal["upcoming", "completed", "cancelled"]
+AppointmentStatus = Literal["upcoming", "completed", "missed", "cancelled"]
 
 
 def _validate_iso_date(value: str) -> str:
@@ -312,6 +312,7 @@ class AppointmentCreate(BaseModel):
     location: str = ""
     notes: str = ""
     fasting_required: bool = False
+    carry_over_from_appointment_id: int | None = None
 
     @field_validator("appointment_date")
     @classmethod

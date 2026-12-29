@@ -477,3 +477,38 @@ def test_expired_appointment_clears_upcoming_state_and_records_outcome(client) -
     assert acr["status"] == "follow_up_open"
     assert "9 feb" not in acr["details"].lower()
     assert "if it has not been repeated yet" in acr["details"].lower()
+
+
+def test_missed_appointment_reschedule_carries_over_unanswered_questions(client) -> None:
+    prep = client.get("/api/v1/prep").json()
+    feb_id = prep["appointments"][0]["id"]
+    unanswered_before = [q["question_text"] for q in prep["questions"] if not q["is_checked"]]
+    assert len(unanswered_before) >= 1
+
+    # Mark Feb 9 missed (also verifies DB CHECK allows 'missed')
+    upd = client.patch(
+        f"/api/v1/prep/appointments/{feb_id}",
+        json={"status": "missed", "outcome_notes": "Could not leave the shop."},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["status"] == "missed"
+
+    # Schedule replacement visit carrying over unanswered questions
+    repl = client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Follow-up replacement",
+            "appointment_date": "2027-02-20",
+            "location": "Sample Valley Clinic",
+            "fasting_required": True,
+            "carry_over_from_appointment_id": feb_id,
+        },
+    )
+    assert repl.status_code == 201
+    repl_id = repl.json()["id"]
+
+    repl_prep = client.get(f"/api/v1/prep?appointment_id={repl_id}").json()
+    carried = [q["question_text"] for q in repl_prep["questions"]]
+    assert carried == unanswered_before
+    old_prep = client.get(f"/api/v1/prep?appointment_id={feb_id}").json()
+    assert old_prep["questions"] == []

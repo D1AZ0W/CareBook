@@ -525,14 +525,29 @@ _OTHER_CLINICAL_TERMS = {
 }
 
 
+_ATTENDANCE_RE = re.compile(
+    r"\b(?:"
+    r"did\s+i\s+(?:make\s+it|go|attend|miss|cancel)|"
+    r"made\s+it\s+to\s+the\s+clinic|"
+    r"attend(?:ed)?\s+my\s+(?:last|previous|february|feb\s*9)?\s*(?:appointment|visit)|"
+    r"missed\s+my\s+(?:appointment|visit)|"
+    r"(?:need|have)\s+to\s+book\s+again|"
+    r"should\s+i\s+rebook|"
+    r"need\s+another\s+appointment"
+    r")\b"
+)
 _NATURAL_FASTING_RE = re.compile(
     r"\b(?:"
     r"fast(?:ing)?|"
+    r"(?:go\s+)?without\s+(?:breakfast|food|eating|a\s+meal)|"
+    r"no\s+breakfast|"
     r"skip(?:ping)?\s+(?:breakfast|meals?|food|eating)|"
     r"empty\s+stomach|"
     r"(?:can|may|should)\s+i\s+(?:eat|have)\s+(?:breakfast|food|a\s+meal|anything)|"
     r"avoid\s+eating|"
     r"(?:not|don'?t)\s+eat(?:ing)?\s+before|"
+    r"clinic\s+say\s+about\s+(?:breakfast|eating|food)|"
+    r"about\s+breakfast\b|"
     r"blood\s+test\s+(?:tomorrow|today|coming\s+up|scheduled|next)|"
     r"(?:is|when\s+is)\s+my\s+(?:next\s+)?blood\s+test"
     r")\b"
@@ -543,20 +558,116 @@ _RETROSPECTIVE_TERMS = {
     "happened",
     "outcome",
     "notebook",
-    "wrote",
-    "written",
     "saved",
-    "did",
-    "was",
-    "were",
-    "last",
-    "previous",
-    "past",
 }
+_RETROSPECTIVE_PHRASE_RE = re.compile(
+    r"\b(?:i\s+wrote|my\s+saved\s+note|my\s+note|last\s+visit|previous\s+visit|past\s+visit)\b"
+)
 _UPCOMING_BOOKING_RE = re.compile(
     r"\b(?:coming\s+up|where\s+is|what\s+should\s+i\s+bring|what\s+to\s+bring|"
-    r"booked|scheduled|upcoming|appointment|visit|review)\b"
+    r"booked|scheduled|upcoming|appointment|visit|review|calendar)\b"
 )
+
+
+def _match_attendance_question_reply(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    question: str,
+) -> tuple[str, list[AiCitation]] | None:
+    if not _ATTENDANCE_RE.search(question.lower()):
+        return None
+
+    appointments = list_appointments(conn)
+    ref_iso = settings.reference_date.isoformat()
+    past = sorted(
+        [a for a in appointments if a.appointment_date <= ref_iso or a.status != "upcoming"],
+        key=lambda a: (a.appointment_date, a.id),
+        reverse=True,
+    )
+    if not past:
+        return (
+            (
+                "I don't see any past appointment recorded yet. You can view or add appointments "
+                "in Visit Prep."
+            ),
+            [],
+        )
+    last_past = past[0]
+    next_appt, _, _ = get_next_appointment(
+        conn, settings.reference_date, settings.followup_date, appointments=appointments
+    )
+    past_dt = date.fromisoformat(last_past.appointment_date)
+    past_label = f"{past_dt.day} {past_dt.strftime('%b %Y')}"
+    days_ago = (settings.reference_date - past_dt).days
+    past_ago = (
+        "today"
+        if days_ago == 0
+        else ("yesterday" if days_ago == 1 else f"{abs(days_ago)} days ago")
+    )
+    note_part = (
+        f" Your saved note says: “{last_past.outcome_notes}”." if last_past.outcome_notes else ""
+    )
+    if next_appt is not None:
+        next_dt = date.fromisoformat(next_appt.appointment_date)
+        next_label = f"{next_dt.day} {next_dt.strftime('%b %Y')}"
+        followup_part = f" You have {next_appt.title} booked for {next_label}."
+    else:
+        followup_part = (
+            " You do not have a replacement appointment booked yet — you can reschedule in "
+            "Visit Prep and keep your unanswered questions."
+            if last_past.status in {"missed", "cancelled"}
+            else ""
+        )
+
+    status_label_map = {
+        "missed": "Missed",
+        "cancelled": "Cancelled",
+        "completed": "Attended",
+        "upcoming": "Unrecorded",
+    }
+    if last_past.status == "missed":
+        answer = (
+            f"You recorded that you missed your {last_past.title} on {past_label} "
+            f"({past_ago}).{note_part}{followup_part}"
+        )
+    elif last_past.status == "cancelled":
+        answer = (
+            f"You recorded that your {last_past.title} on {past_label} ({past_ago}) was "
+            f"cancelled.{note_part}{followup_part}"
+        )
+    elif last_past.status == "completed":
+        answer = (
+            f"You recorded that you attended your {last_past.title} on {past_label} "
+            f"({past_ago}).{note_part}{followup_part}"
+        )
+    else:
+        answer = (
+            f"Your {last_past.title} was scheduled for {past_label} ({past_ago}), and you "
+            "have not recorded yet whether you attended, missed, or cancelled it. "
+            "You can update what happened in Visit Prep."
+        )
+
+    excerpt_base = f"Status: {status_label_map.get(last_past.status, last_past.status)}."
+    if last_past.outcome_notes:
+        excerpt_base = f"{excerpt_base} {last_past.outcome_notes}"
+    citations = [
+        AiCitation(
+            source_type="my_history",
+            label=f"My History · Visit outcome ({last_past.title})",
+            date=last_past.appointment_date,
+            excerpt=excerpt_base,
+        )
+    ]
+    if next_appt is not None and next_appt.source_type == "my_history":
+        citations.append(
+            AiCitation(
+                source_type="my_history",
+                label=f"My History · Upcoming visit: {next_appt.title}",
+                date=next_appt.appointment_date,
+                excerpt=f"{next_appt.title} on {next_appt.appointment_date}.",
+            )
+        )
+    return answer, citations
 
 
 def _match_schedule_question_reply(
@@ -566,11 +677,12 @@ def _match_schedule_question_reply(
 ) -> tuple[str, list[AiCitation]] | None:
     q_lower = question.lower()
     tokens = set(re.findall(r"[a-z0-9]+", q_lower))
-    if tokens & _RETROSPECTIVE_TERMS:
-        return None
-
     is_fasting_q = bool(_NATURAL_FASTING_RE.search(q_lower))
     is_booking_q = bool(_UPCOMING_BOOKING_RE.search(q_lower))
+    if not is_fasting_q and (
+        (tokens & _RETROSPECTIVE_TERMS) or _RETROSPECTIVE_PHRASE_RE.search(q_lower)
+    ):
+        return None
     is_pure_schedule = bool(tokens & _SCHEDULE_TRIGGER_TERMS) and not (
         tokens & _OTHER_CLINICAL_TERMS
     )
@@ -941,6 +1053,35 @@ async def ask_carebook(
             created_at=created_at,
         )
 
+    # Structured attendance gate: explicit appointment status overrides older 2026 PDFs
+    if not payload.focus_doc_id and (
+        att_match := _match_attendance_question_reply(conn, settings, question)
+    ):
+        att_answer, att_citations = att_match
+        msg_id, created_at = _persist_message(
+            conn,
+            session_id=session_id,
+            role="assistant",
+            content=att_answer,
+            citations=att_citations,
+            is_uncertain=False,
+            defer_to_doctor=False,
+            used_fallback=False,
+            created_at=ref_ts,
+        )
+        return AskResponse(
+            id=msg_id,
+            answer=att_answer,
+            citations=att_citations,
+            is_uncertain=False,
+            defer_to_doctor=False,
+            suggested_doctor_question=None,
+            source_rule_code=None,
+            used_fallback=False,
+            fallback_reason=None,
+            created_at=created_at,
+        )
+
     # Live scheduling gate: answer appointment/fasting questions from active schedule state first
     if not payload.focus_doc_id and (
         sched_match := _match_schedule_question_reply(conn, settings, question)
@@ -1113,9 +1254,13 @@ async def ask_carebook(
         if not suggested_question and llm.suggested_doctor_question:
             suggested_question = llm.suggested_doctor_question.strip() or None
 
-        # Ensure saved visit outcome notes are surfaced faithfully when recalled
+        # Ensure saved visit outcome notes are surfaced faithfully when explicitly recalled
         outcome_ids = [k for k in evidence.ordered_citation_ids if k.startswith("hist:outcome_")]
-        if outcome_ids:
+        q_tokens = set(re.findall(r"[a-z0-9]+", question.lower()))
+        asks_outcome_recall = bool(
+            q_tokens & {"forgot", "forget", "saved", "note", "notebook", "happened", "outcome"}
+        )
+        if outcome_ids and asks_outcome_recall:
             out_cid = outcome_ids[0]
             out_cite = evidence.citations_by_id[out_cid]
             out_words = {w for w in re.findall(r"[a-z0-9]{4,}", out_cite.excerpt.lower())}

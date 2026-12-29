@@ -282,6 +282,12 @@ def create_appointment(payload: AppointmentCreate, conn: DbDep) -> AppointmentOu
             """,
             (new_id, f"appt_{new_id}_prep", checklist_label, checklist_cat, now),
         )
+        if payload.carry_over_from_appointment_id is not None:
+            conn.execute(
+                "UPDATE doctor_questions SET appointment_id = ?, updated_at = ? "
+                "WHERE appointment_id = ? AND is_checked = 0",
+                (new_id, now, payload.carry_over_from_appointment_id),
+            )
     return row_to_appointment(_fetch_appointment(conn, new_id))
 
 

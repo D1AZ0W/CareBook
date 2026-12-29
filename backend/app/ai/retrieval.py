@@ -583,25 +583,30 @@ def retrieve_evidence(
         "happened",
         "outcome",
         "saved",
-        "note",
-        "notes",
-        "wrote",
-        "written",
-        "feb",
-        "february",
-        "9",
-        "last",
-        "previous",
-        "past",
+        "notebook",
     }
-    asks_retro = bool(set(raw_tokens) & retro_terms)
+    asks_retro = bool(set(raw_tokens) & retro_terms) or ("my note" in question.lower())
     match_tokens = [tok for tok in content_tokens if len(tok) >= 3]
+    status_text_map = {
+        "missed": "missed (did not attend)",
+        "cancelled": "cancelled",
+        "completed": "attended",
+        "upcoming": "attendance not recorded yet",
+    }
     for appt in appointments:
         appt_hay = f"{appt.title} {appt.location} {appt.notes} {appt.outcome_notes}".lower()
         tok_hit = any(re.search(rf"\b{re.escape(tok)}", appt_hay) for tok in match_tokens)
+        outcome_hit = bool(
+            appt.outcome_notes
+            and any(
+                re.search(rf"\b{re.escape(tok)}", appt.outcome_notes.lower())
+                for tok in match_tokens
+            )
+        )
         is_past_appt = appt.appointment_date < ref_iso or appt.status != "upcoming"
-        if appt.outcome_notes and (tok_hit or (asks_retro and is_past_appt)):
+        if appt.outcome_notes and (outcome_hit or (asks_retro and is_past_appt)):
             out_cid = f"hist:outcome_{appt.id}"
+            status_label = status_text_map.get(appt.status, appt.status)
             _register_citation(
                 evidence,
                 out_cid,
@@ -611,14 +616,17 @@ def retrieve_evidence(
                     date=appt.appointment_date,
                     excerpt=_truncate(appt.outcome_notes, 220),
                 ),
-                f"[{out_cid}] Saved visit outcome ({appt.title}, {appt.appointment_date}): {appt.outcome_notes}",
+                (
+                    f"[{out_cid}] Saved visit outcome ({appt.title}, {appt.appointment_date}, "
+                    f"status: {status_label}): {appt.outcome_notes}"
+                ),
                 "my_history",
             )
             evidence.ordered_citation_ids.remove(out_cid)
             evidence.ordered_citation_ids.insert(0, out_cid)
             evidence.verified_facts_lines.append(
                 f"- Saved visit outcome note by Maya for {appt.title} ({appt.appointment_date}, "
-                f"status: {appt.status}): {appt.outcome_notes}"
+                f"status: {status_label}): {appt.outcome_notes}"
             )
         if (
             appt.status == "upcoming"
@@ -754,7 +762,9 @@ def retrieve_evidence(
         desired_categories.add("symptom")
     if "bp" in matched_concepts:
         desired_categories.add("bp_reading")
-    if "leaflet" in matched_concepts or "progress" in matched_concepts:
+    if ("leaflet" in matched_concepts or "progress" in matched_concepts) and (
+        "followup" not in matched_concepts
+    ):
         desired_categories.add("habit")
 
     matched_history: list[sqlite3.Row] = []
@@ -904,7 +914,7 @@ def retrieve_evidence(
             "- Allergy: Penicillin (skin rash), documented in 6 clinic/hospital records."
         )
 
-    if "vaccines" in matched_concepts or "followup" in matched_concepts:
+    if "vaccines" in matched_concepts:
         if settings.reference_date >= date(2027, 2, 10):
             evidence.verified_facts_lines.append(
                 "- Vaccines: Flu shot done 2026-09-15; pneumonia vaccine was planned for "

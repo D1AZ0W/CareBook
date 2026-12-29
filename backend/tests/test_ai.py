@@ -879,3 +879,108 @@ def test_ai_booking_distinction_unconfirmed_vaccine_outcome_recall_and_fasting_s
     assert "separately recommends" in eye_lower
     assert eye_data["citations"][0]["source_type"] == "my_history"
     assert "Eye review QA" in eye_data["citations"][0]["label"]
+
+
+def test_p0_attendance_states_breakfast_hallucination_eye_calendar_and_concise_answer(
+    client,
+) -> None:
+    # P1 #4: Concise breakfast answer without vaccine/tea-shop clutter (on default 2026-12-28)
+    shop_resp = client.post(
+        "/api/v1/ai/ask",
+        json={
+            "question": "I'm opening the shop early on the 9th. What did the clinic say about breakfast?"
+        },
+    )
+    assert shop_resp.status_code == 200
+    shop_data = shop_resp.json()
+    shop_lower = shop_data["answer"].lower()
+    assert "8-hour fasting" in shop_lower
+    assert "water is allowed" in shop_lower
+    assert "pneumonia" not in shop_lower
+    assert "flu" not in shop_lower
+    assert "tea shop" not in shop_lower
+    assert any(c["doc_id"] == 10 for c in shop_data["citations"])
+
+    # Advance to 10 Feb 2027 (day after Feb 9 visit)
+    client.put("/api/v1/demo/reference-date", json={"reference_date": "2027-02-10"})
+    feb_id = client.get("/api/v1/prep").json()["appointments"][0]["id"]
+
+    # P0 #2: "go without breakfast tomorrow" asked twice -> consistent, no invented test
+    for _ in range(2):
+        bf = client.post(
+            "/api/v1/ai/ask",
+            json={"question": "Is there still a reason to go without breakfast tomorrow?"},
+        )
+        assert bf.status_code == 200
+        bf_lower = bf.json()["answer"].lower()
+        assert "do not have an upcoming appointment" in bf_lower
+        assert "no longer apply" in bf_lower
+        assert "you should not skip breakfast" not in bf_lower
+
+    # P0 #1: All 4 attendance states — missed, cancelled, attended, unrecorded
+    unrec = client.post("/api/v1/ai/ask", json={"question": "Did I attend my last appointment?"})
+    assert "not recorded yet" in unrec.json()["answer"].lower()
+
+    client.patch(
+        f"/api/v1/prep/appointments/{feb_id}",
+        json={
+            "status": "missed",
+            "outcome_notes": "My helper was ill and I had to cover the counter.",
+        },
+    )
+    for q in (
+        "Did I make it to the clinic yesterday or do I need to book again?",
+        "Did I attend my last appointment?",
+    ):
+        missed = client.post("/api/v1/ai/ask", json={"question": q})
+        assert missed.status_code == 200
+        m_data = missed.json()
+        m_lower = m_data["answer"].lower()
+        assert "missed" in m_lower
+        assert "helper was ill" in m_lower
+        assert "cancelled" not in m_lower
+        assert "you recorded that you attended" not in m_lower
+        assert all(c["source_type"] == "my_history" for c in m_data["citations"])
+
+    client.patch(f"/api/v1/prep/appointments/{feb_id}", json={"status": "cancelled"})
+    cancelled = client.post(
+        "/api/v1/ai/ask", json={"question": "Did I attend my last appointment?"}
+    )
+    assert "cancelled" in cancelled.json()["answer"].lower()
+
+    client.patch(
+        f"/api/v1/prep/appointments/{feb_id}",
+        json={
+            "status": "completed",
+            "outcome_notes": "QA: I carried a green folder. I forgot to ask if my kidney urine test needs repeating.",
+        },
+    )
+    attended = client.post("/api/v1/ai/ask", json={"question": "Did I attend my last appointment?"})
+    assert "you recorded that you attended" in attended.json()["answer"].lower()
+
+    # P1 #3: Conversational eye calendar wording must NOT pull Feb 9 kidney outcome note
+    client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Eye review QA",
+            "appointment_date": "2027-03-10",
+            "location": "Tea Clinic",
+            "notes": "Bring glasses",
+            "fasting_required": False,
+        },
+    )
+    cal = client.post(
+        "/api/v1/ai/ask",
+        json={
+            "question": "My daughter wrote August on the calendar for my eyes. Is that the one I booked?"
+        },
+    )
+    assert cal.status_code == 200
+    cal_data = cal.json()
+    cal_lower = cal_data["answer"].lower()
+    assert "10 mar 2027" in cal_lower
+    assert "eye review qa" in cal_lower
+    assert "august 2027" in cal_lower
+    assert "kidney" not in cal_lower
+    assert "green folder" not in cal_lower
+    assert cal_data["citations"][0]["source_type"] == "my_history"

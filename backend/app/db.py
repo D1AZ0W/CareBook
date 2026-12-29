@@ -182,7 +182,7 @@ CREATE TABLE IF NOT EXISTS appointments (
     original_doc_date TEXT,
     is_primary INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'upcoming' CHECK(
-        status IN ('upcoming', 'completed', 'cancelled')
+        status IN ('upcoming', 'completed', 'missed', 'cancelled')
     ),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -268,6 +268,55 @@ def init_schema(conn: sqlite3.Connection) -> None:
     appt_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(appointments)").fetchall()}
     if "outcome_notes" not in appt_cols:
         conn.execute("ALTER TABLE appointments ADD COLUMN outcome_notes TEXT NOT NULL DEFAULT ''")
+    # Rebuild appointments table once so existing local DBs accept status='missed'.
+    appt_ddl_row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'appointments'"
+    ).fetchone()
+    if appt_ddl_row and "'missed'" not in str(appt_ddl_row["sql"]):
+        conn.execute("PRAGMA foreign_keys = OFF;")
+        with conn:
+            conn.execute(
+                """
+                CREATE TABLE appointments_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    appointment_date TEXT NOT NULL,
+                    location TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    outcome_notes TEXT NOT NULL DEFAULT '',
+                    fasting_required INTEGER NOT NULL DEFAULT 0,
+                    source_type TEXT NOT NULL CHECK(source_type IN ('document', 'my_history')),
+                    source_doc_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
+                    original_doc_date TEXT,
+                    is_primary INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'upcoming' CHECK(
+                        status IN ('upcoming', 'completed', 'missed', 'cancelled')
+                    ),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO appointments_new (
+                    id, title, appointment_date, location, notes, outcome_notes,
+                    fasting_required, source_type, source_doc_id, original_doc_date,
+                    is_primary, status, created_at, updated_at
+                )
+                SELECT id, title, appointment_date, location, notes, outcome_notes,
+                       fasting_required, source_type, source_doc_id, original_doc_date,
+                       is_primary, status, created_at, updated_at
+                FROM appointments
+                """
+            )
+            conn.execute("DROP TABLE appointments")
+            conn.execute("ALTER TABLE appointments_new RENAME TO appointments")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_appointments_date "
+                "ON appointments(status, appointment_date)"
+            )
+        conn.execute("PRAGMA foreign_keys = ON;")
     conn.commit()
 
 
