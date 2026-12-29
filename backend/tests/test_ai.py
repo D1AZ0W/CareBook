@@ -511,3 +511,100 @@ def test_offline_ask_gives_distinct_relevant_answers_after_online_turn(client, m
     assert all(ans != first_answer for ans in assistant_answers[1:])
     # Next-visit and fasting questions legitimately share the same concise visit facts.
     assert len(set(assistant_answers)) >= 5
+
+
+def test_daughter_update_rejects_leaked_tags_and_inverted_pronouns(client, monkeypatch) -> None:
+    assert (
+        services._strip_prompt_tags(
+            "Hello <PERSONAL_MEDICAL_RECORDS> Maya </PERSONAL_MEDICAL_RECORDS> <DOCUMENT_TEXT>."
+        )
+        == "Hello Maya ."
+    )
+
+    async def leaked_tag_llm(*_args, schema_model, **_kwargs):
+        return schema_model(
+            draft_text=(
+                "Hi beta, <VERIFIED_FACTS> Hi sweetheart, my HbA1c dropped to 6.8% "
+                "and my BP is 126/78 mmHg. Love, Mom."
+            )
+        )
+
+    monkeypatch.setattr(services, "chat_json", leaked_tag_llm)
+    leaked = client.post(
+        "/api/v1/ai/daughter-update",
+        json={"topics": ["overall_progress", "medicines_and_feb_visit"], "tone": "warm_detailed"},
+    )
+    assert leaked.status_code == 200
+    assert leaked.json()["used_fallback"] is True
+    assert "<VERIFIED_FACTS>" not in leaked.json()["draft_text"]
+    assert "hi sweetheart" not in leaked.json()["draft_text"].lower()
+
+    async def inverted_llm(*_args, schema_model, **_kwargs):
+        return schema_model(
+            draft_text=(
+                "Hi beta, glad to see your HbA1c dropped to 6.8% and your BP is 126/78 mmHg. "
+                "Stay strong, Mom."
+            )
+        )
+
+    monkeypatch.setattr(services, "chat_json", inverted_llm)
+    inverted = client.post(
+        "/api/v1/ai/daughter-update",
+        json={"topics": ["overall_progress", "medicines_and_feb_visit"], "tone": "warm_detailed"},
+    )
+    assert inverted.status_code == 200
+    assert inverted.json()["used_fallback"] is True
+    assert "your hba1c" not in inverted.json()["draft_text"].lower()
+    assert "your bp" not in inverted.json()["draft_text"].lower()
+
+    async def inverted_adj_llm(*_args, schema_model, **_kwargs):
+        return schema_model(
+            draft_text=(
+                "Hi beta, I'm glad to hear you're recovering well from your July chest infection "
+                "and your diabetic eye screening is clear. Your seasonal flu vaccine was great. Mom."
+            )
+        )
+
+    monkeypatch.setattr(services, "chat_json", inverted_adj_llm)
+    inverted_adj = client.post(
+        "/api/v1/ai/daughter-update",
+        json={"topics": ["overall_progress", "july_recovery"], "tone": "warm_detailed"},
+    )
+    assert inverted_adj.status_code == 200
+    assert inverted_adj.json()["used_fallback"] is True
+    assert "your july chest infection" not in inverted_adj.json()["draft_text"].lower()
+    assert "your diabetic eye screening" not in inverted_adj.json()["draft_text"].lower()
+    assert "your seasonal flu vaccine" not in inverted_adj.json()["draft_text"].lower()
+
+    async def premature_confirm_llm(*_args, schema_model, **_kwargs):
+        return schema_model(
+            draft_text=(
+                "Hi beta, my HbA1c is 6.8% and my Metformin dose is confirmed with "
+                "Dr. A. Sample. Love, Mom."
+            )
+        )
+
+    monkeypatch.setattr(services, "chat_json", premature_confirm_llm)
+    premature = client.post(
+        "/api/v1/ai/daughter-update",
+        json={"topics": ["overall_progress", "medicines_and_feb_visit"], "tone": "warm_detailed"},
+    )
+    assert premature.status_code == 200
+    assert premature.json()["used_fallback"] is True
+    assert "is confirmed" not in premature.json()["draft_text"].lower()
+
+    async def pending_without_numbers_llm(*_args, schema_model, **_kwargs):
+        return schema_model(
+            draft_text=(
+                "Hi beta, my HbA1c is 6.8% and my Metformin dose needs to be confirmed "
+                "with Dr. A. Sample. Love, Mom."
+            )
+        )
+
+    monkeypatch.setattr(services, "chat_json", pending_without_numbers_llm)
+    pending = client.post(
+        "/api/v1/ai/daughter-update",
+        json={"topics": ["overall_progress", "medicines_and_feb_visit"], "tone": "short_whatsapp"},
+    )
+    assert pending.status_code == 200
+    assert pending.json()["used_fallback"] is False

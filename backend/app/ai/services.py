@@ -63,6 +63,24 @@ _UNSAFE_ADVICE_PATTERNS = (
 
 _TRIVIAL_COUNTS = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "12"}
 _NUMBER_RE = re.compile(r"\b\d+(?:\.\d+)?(?:/\d+)?\b")
+_PROMPT_TAG_RE = re.compile(r"</?[A-Z][A-Z0-9_]{2,}>")
+_INVERTED_DAUGHTER_RE = re.compile(
+    r"\b(?:"
+    r"your\s+(?:[a-z]+\s+){0,2}(?:hba1c|blood\s+pressure|bp|weight|ldl|cholesterol|metformin|"
+    r"losartan|atorvastatin|flu(?:\s+(?:shot|vaccine))?|vaccine|eye\s+screening|"
+    r"chest\s+infection|infection|penicillin|allergy|next\s+visit|medicines?|strips?)"
+    r"|you(?:'re|\s+are)\s+(?:feeling\s+well|drinking\s+tea|walking|recovering)"
+    r"|you\s+(?:got|received)\s+your\s+"
+    r"|you\s+recovered"
+    r")\b"
+)
+_DOUBLED_GREETING_RE = re.compile(
+    r"\bhi\s+(?:beta|sweetheart)\b[^\n]{0,40}\bhi\s+(?:beta|sweetheart|dear)\b"
+)
+
+
+def _strip_prompt_tags(text: str) -> str:
+    return re.sub(r"[ \t]{2,}", " ", _PROMPT_TAG_RE.sub("", text)).strip()
 
 
 class _AskLlmOutput(BaseModel):
@@ -139,25 +157,48 @@ def verify_daughter_draft(
     *,
     includes_medicines: bool,
 ) -> bool:
+    lower = draft_text.lower()
+    if _PROMPT_TAG_RE.search(draft_text) or "verified_facts" in lower:
+        return False
+    if _INVERTED_DAUGHTER_RE.search(lower) or _DOUBLED_GREETING_RE.search(lower):
+        return False
+
     for token in _NUMBER_RE.findall(draft_text):
         if token in allowed_numbers:
             continue
         return False
 
     if includes_medicines:
-        lower = draft_text.lower()
         mentions_500 = "500" in lower
         mentions_1000 = "1000" in lower
+        has_pending_check = any(
+            w in lower
+            for w in (
+                "confirming",
+                "to confirm",
+                "will confirm",
+                "to be confirmed",
+                "double-check",
+                "check",
+                "disagree",
+                "mismatch",
+                "ask",
+                "clarify",
+            )
+        )
         if re.search(r"\btaking metformin (?:500|1000)\b", lower):
             return False
-        if (mentions_500 or mentions_1000) and not (
-            mentions_500
-            and mentions_1000
-            and any(
-                w in lower
-                for w in ("confirm", "check", "double-check", "disagree", "mismatch", "ask")
-            )
+        if re.search(
+            r"\bmetformin\b[^.\n]{0,45}\b(?:is|was|has been|already)\s+confirmed\b"
+            r"|\bconfirmed\s+(?:my\s+)?metformin\b",
+            lower,
         ):
+            return False
+        if (mentions_500 or mentions_1000) and not (
+            mentions_500 and mentions_1000 and has_pending_check
+        ):
+            return False
+        if "metformin" in lower and not has_pending_check:
             return False
     return True
 
@@ -472,7 +513,7 @@ async def ask_carebook(
             num_ctx=1536,
             num_predict=240,
         )
-        answer = re.sub(r"\[(?:doc|hist|leaflet):\d+\]\s*", "", llm.answer).strip()
+        answer = _strip_prompt_tags(re.sub(r"\[(?:doc|hist|leaflet):\d+\]\s*", "", llm.answer))
         if len(answer) < 25:
             raise OllamaFormatError("Answer too short.")
         citations = _resolve_citations(llm.cited_ids, evidence)
@@ -670,9 +711,9 @@ async def explain_document(
             num_ctx=1536,
             num_predict=340,
         )
-        summary_text = llm.summary.strip()
-        key_points = [pt.strip() for pt in llm.key_points if pt.strip()][:4]
-        meaning = llm.what_this_means_for_you.strip()
+        summary_text = _strip_prompt_tags(llm.summary)
+        key_points = [cleaned for pt in llm.key_points if (cleaned := _strip_prompt_tags(pt))][:4]
+        meaning = _strip_prompt_tags(llm.what_this_means_for_you)
         if not key_points or len(summary_text) < 15 or len(meaning) < 15:
             raise OllamaUnavailableError("Incomplete explanation fields.")
         if is_leaflet and "come first" not in meaning.lower():
@@ -796,7 +837,7 @@ def _build_daughter_context(
                 parts.append(f"{label} {m.first_value}{suffix} to {m.latest_value}{suffix}")
         joined = ", ".join(parts)
         fact_lines.append(
-            f"Overall progress (Feb to Nov 2026; latest embedded in 10 Nov clinic note): {joined}."
+            f"My overall progress (Feb to Nov 2026; latest embedded in 10 Nov clinic note): {joined}."
         )
         fallback_lines.append(
             f"\n• Progress since Feb: {joined} (November numbers are from Dr. A. Sample's 10 Nov visit note)."
@@ -806,8 +847,8 @@ def _build_daughter_context(
 
     if "lifestyle_wins" in topics:
         fact_lines.append(
-            "Daily habits (10 Nov 2026 visit note): feeling well, no ankle swelling, "
-            "drinks tea without sugar, walks about 30 minutes most days."
+            "My daily habits (10 Nov 2026 visit note): I am feeling well with no ankle swelling, "
+            "I drink tea without sugar, and I walk about 30 minutes most days."
         )
         fallback_lines.append(
             "\n• Daily habits: I am feeling well, no ankle swelling, taking tea without sugar, "
@@ -817,10 +858,10 @@ def _build_daughter_context(
 
     if "july_recovery" in topics:
         fact_lines.append(
-            "July 2026 chest infection (17–19 Jul 2026 hospital stay): recovered well; "
-            "treated with non-penicillin IV antibiotic respecting Penicillin allergy. "
-            "Diabetic eye screening (2 Aug 2026): clear, next due Aug 2027. "
-            "Seasonal flu vaccine: given 15 Sep 2026."
+            "My July 2026 chest infection (17–19 Jul 2026 hospital stay): I recovered well; "
+            "I was treated with a non-penicillin IV antibiotic respecting my Penicillin allergy. "
+            "My diabetic eye screening (2 Aug 2026): clear, next due Aug 2027. "
+            "My seasonal flu vaccine: given 15 Sep 2026."
         )
         fallback_lines.append(
             "\n• Recovery & checks: Fully recovered from the July chest infection, "
@@ -852,11 +893,11 @@ def _build_daughter_context(
     if "medicines_and_feb_visit" in topics:
         active = ", ".join(f"{m.medicine_name} {m.dose}" for m in meds.active_confirmed)
         fact_lines.append(
-            f"Medicines: {active}. Metformin dose has a record mismatch "
-            "(500 mg in Jul hospital note vs 1000 mg in May clinic note) — to confirm with Dr. A. Sample. "
-            "Penicillin allergy (skin rash) stays flagged in 6 records. "
-            f"Next visit: {next_visit_label} ({countdown_label}), {fasting_fact}, "
-            "bring all strips, ask about pneumonia vaccine and yearly urine kidney check."
+            f"My medicines: {active}. My Metformin dose has a record mismatch "
+            "(500 mg in Jul hospital note vs 1000 mg in May clinic note) — I am confirming it with Dr. A. Sample. "
+            "My Penicillin allergy (skin rash) stays flagged in 6 records. "
+            f"My next visit: {next_visit_label} ({countdown_label}), {fasting_fact}, "
+            "I will bring all my strips and ask about the pneumonia vaccine and yearly urine kidney check."
         )
         fallback_lines.append(
             f"\n• Medicines & next visit: Regular strips include {active}. I am double-checking "
@@ -930,19 +971,21 @@ async def generate_daughter_update(
         conn, settings, payload.topics, payload.tone
     )
     tone_note = (
-        "Warm, reassuring family note (2 short paragraphs or 4 bullets) for daughter abroad."
+        "Write a warm, reassuring 2-paragraph family note (under 150 words) for your daughter abroad."
         if payload.tone == "warm_detailed"
-        else "Short, friendly WhatsApp message (3-4 warm sentences covering each fact in <VERIFIED_FACTS>, plain text, no hashtags)."
+        else "Write a brief, friendly WhatsApp message (3-4 short sentences, under 90 words, plain text)."
     )
     system_prompt = (
-        f"Help Maya (52) update her daughter. {tone_note} "
-        "Write in first person as Maya updating her daughter (start with 'Hi beta,' or 'Hi sweetheart,' — never address Maya). "
-        "Plain friendly English, no hashtags. "
-        "Use ONLY numbers and dates in <VERIFIED_FACTS>. "
-        "If mentioning Metformin, say she is confirming 500 mg vs 1000 mg with Dr. A. Sample. "
-        'No medical advice. JSON only: {"draft_text":"message text"}.'
+        f"You are Maya (52) writing to your daughter abroad. {tone_note} "
+        "Start once with 'Hi beta,' and sign off warmly as Mom. "
+        "Every health result, recovery, eye screening, vaccine, allergy, medicine, and visit belongs to Maya — "
+        "ALWAYS use 'I' and 'my' (my HbA1c, my recovery, my eye screening, my flu vaccine, my medicines), NEVER 'your'. "
+        "Use ONLY the exact numbers and dates provided. "
+        "Never say Metformin is already confirmed — say I will double-check my Metformin dose (500 mg vs 1000 mg) with Dr. A. Sample. "
+        "No XML tags, no headings, no hashtags, no medical advice. "
+        'JSON only: {"draft_text":"message text"}.'
     )
-    user_prompt = f"<VERIFIED_FACTS>\n{facts_text}\n</VERIFIED_FACTS>"
+    user_prompt = f"Facts about my health to include:\n{facts_text}"
 
     used_fallback = False
     model_used: str | None = None
@@ -958,7 +1001,7 @@ async def generate_daughter_update(
             schema_model=_DaughterLlmOutput,
             timeout=settings.ollama_timeout_seconds,
             num_ctx=1536,
-            num_predict=280,
+            num_predict=420 if payload.tone == "warm_detailed" else 280,
         )
         candidate = re.sub(r"\s*#\w+", "", llm.draft_text).strip()
         min_len = 60 if len(payload.topics) >= 2 else 20
