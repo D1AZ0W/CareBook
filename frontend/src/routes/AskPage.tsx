@@ -136,9 +136,24 @@ export function AskPage() {
   const messages = chatQuery.data?.items ?? [];
   const turns = useMemo(() => pairMessagesToTurns(messages), [messages]);
   const answeredTurns = useMemo(() => turns.filter((t) => t.answer !== null), [turns]);
+  const groupedTurns = useMemo(() => {
+    const groups: { turn: QATurn; repeatCount: number }[] = [];
+    const indexByQuestion = new Map<string, number>();
+    for (const turn of answeredTurns) {
+      const key = turn.question.trim().toLowerCase();
+      const existingIdx = indexByQuestion.get(key);
+      if (existingIdx !== undefined) {
+        groups[existingIdx].repeatCount += 1;
+      } else {
+        indexByQuestion.set(key, groups.length);
+        groups.push({ turn, repeatCount: 1 });
+      }
+    }
+    return groups;
+  }, [answeredTurns]);
   const isAnswering = askMutation.isPending && Boolean(pendingQuestion);
-  const latestTurn = isAnswering ? null : (answeredTurns[0] ?? null);
-  const earlierTurns = isAnswering ? answeredTurns : answeredTurns.slice(1);
+  const latestGroup = isAnswering ? null : (groupedTurns[0] ?? null);
+  const earlierGroups = isAnswering ? groupedTurns : groupedTurns.slice(1);
 
   const askedQuestions = useMemo(() => {
     const set = new Set<string>();
@@ -481,7 +496,7 @@ export function AskPage() {
             Could not load your saved chat messages. Make sure CareBook is running on this computer
             and refresh.
           </div>
-        ) : !latestTurn && !askMutation.isPending ? (
+        ) : !latestGroup && !askMutation.isPending ? (
           <div className="rounded-2xl border border-dashed border-border-soft bg-paper-surface p-8 text-center text-sm text-muted">
             Tap a question above or type your own to ask CareBook using your saved records.
           </div>
@@ -500,35 +515,44 @@ export function AskPage() {
           </div>
         ) : null}
 
-        {latestTurn ? (
+        {latestGroup ? (
           <article
-            key={latestTurn.id}
+            key={latestGroup.turn.id}
             className="space-y-4 rounded-2xl border border-border-soft bg-paper-surface p-4 sm:p-5"
           >
             <div className="border-b border-border-soft/70 pb-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-                <span className="font-semibold text-teal-brand">Latest question</span>
-                <span className="tabular-nums">{formatChatTimestamp(latestTurn.askedAt)}</span>
+                <span className="inline-flex items-center gap-2 font-semibold text-teal-brand">
+                  Latest question
+                  {latestGroup.repeatCount > 1 ? (
+                    <span className="tabular-nums rounded-full bg-mint-tint px-2 py-0.5 text-[11px] font-medium text-teal-brand">
+                      Asked {latestGroup.repeatCount}×
+                    </span>
+                  ) : null}
+                </span>
+                <span className="tabular-nums">{formatChatTimestamp(latestGroup.turn.askedAt)}</span>
               </div>
               <p className="mt-1 text-base font-semibold text-ink sm:text-lg">
-                {latestTurn.question}
+                {latestGroup.turn.question}
               </p>
             </div>
 
-            {latestTurn.answer ? renderAnswerBody(latestTurn.answer, latestTurn.question) : null}
+            {latestGroup.turn.answer
+              ? renderAnswerBody(latestGroup.turn.answer, latestGroup.turn.question)
+              : null}
           </article>
         ) : null}
 
-        {earlierTurns.length > 0 ? (
+        {earlierGroups.length > 0 ? (
           <section aria-labelledby="earlier-questions-heading" className="space-y-2.5 pt-1">
             <h2
               id="earlier-questions-heading"
               className="tabular-nums text-sm font-semibold text-muted"
             >
-              Earlier questions ({earlierTurns.length})
+              Earlier questions ({earlierGroups.length})
             </h2>
             <ul className="divide-y divide-border-soft overflow-hidden rounded-2xl border border-border-soft bg-paper-surface">
-              {earlierTurns.map((turn) => {
+              {earlierGroups.map(({ turn, repeatCount }) => {
                 const isExpanded = expandedIds.has(turn.id);
                 const modeBadge = turn.answer ? getModeBadge(turn.answer, ollamaReady) : null;
                 return (
@@ -543,6 +567,11 @@ export function AskPage() {
                         {turn.question}
                       </span>
                       <span className="hidden shrink-0 items-center gap-2 sm:flex">
+                        {repeatCount > 1 ? (
+                          <span className="tabular-nums whitespace-nowrap rounded-full bg-paper px-2 py-0.5 text-[11px] font-medium text-muted">
+                            Asked {repeatCount}×
+                          </span>
+                        ) : null}
                         {modeBadge ? (
                           <span
                             className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${modeBadge.className}`}

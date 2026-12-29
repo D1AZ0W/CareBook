@@ -95,9 +95,10 @@ export function PrepPage() {
   useEffect(() => {
     if (!latestDraft) return;
     const draftChanged =
-      (lastDraftIdRef.current !== undefined && lastDraftIdRef.current !== latestDraft.id) ||
-      (lastDraftUpdatedRef.current !== undefined &&
-        lastDraftUpdatedRef.current !== latestDraft.updated_at);
+      latestDraft.id !== null &&
+      ((lastDraftIdRef.current !== undefined && lastDraftIdRef.current !== latestDraft.id) ||
+        (lastDraftUpdatedRef.current !== undefined &&
+          lastDraftUpdatedRef.current !== latestDraft.updated_at));
     if (draftChanged || !draftDirty) {
       setTone(latestDraft.tone);
       setTopics(latestDraft.topics);
@@ -107,10 +108,22 @@ export function PrepPage() {
       if (draftChanged) {
         setDraftDirty(false);
       }
-      lastDraftIdRef.current = latestDraft.id;
-      lastDraftUpdatedRef.current = latestDraft.updated_at;
+      if (latestDraft.id !== null) {
+        lastDraftIdRef.current = latestDraft.id;
+        lastDraftUpdatedRef.current = latestDraft.updated_at;
+      }
     }
   }, [latestDraft, draftDirty]);
+
+  useEffect(() => {
+    if (
+      selectedAppointmentId !== null &&
+      prep?.appointments &&
+      !prep.appointments.some((a) => a.id === selectedAppointmentId)
+    ) {
+      setSelectedAppointmentId(null);
+    }
+  }, [selectedAppointmentId, prep?.appointments]);
 
   const isDraftOutOfSync = !sameSelection(topics, appliedTopics, tone, appliedTone);
   const isDraftStale = Boolean(
@@ -252,6 +265,9 @@ export function PrepPage() {
   }
 
   const completedCount = prep.checklist.filter((c) => c.is_completed).length;
+  const activeIsPast = Boolean(
+    activeAppt && (activeAppt.appointment_date < prep.reference_date || activeAppt.status !== 'upcoming')
+  );
 
   return (
     <div className="space-y-8">
@@ -261,12 +277,14 @@ export function PrepPage() {
         onSelectAppointment={setSelectedAppointmentId}
       />
 
-      {/* Interactive Checklist */}
-      <section aria-labelledby="checklist-heading" className="print-card space-y-3 rounded-2xl border border-border-soft bg-paper-surface p-5">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="checklist-heading" className="text-xl font-semibold text-ink">
-            Before you go checklist
-          </h2>
+      {activeAppt ? (
+        <>
+          {/* Interactive Checklist */}
+          <section aria-labelledby="checklist-heading" className="print-card space-y-3 rounded-2xl border border-border-soft bg-paper-surface p-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 id="checklist-heading" className="text-xl font-semibold text-ink">
+                {activeIsPast ? 'Saved checklist from this visit' : 'Before you go checklist'}
+              </h2>
           <span className="tabular-nums text-sm font-medium text-teal-brand">
             {completedCount} of {prep.checklist.length} ready
           </span>
@@ -478,6 +496,8 @@ export function PrepPage() {
           </div>
         ) : null}
       </section>
+        </>
+      ) : null}
 
       {/* Update for My Daughter */}
       <section

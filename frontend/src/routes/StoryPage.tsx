@@ -59,6 +59,7 @@ export function StoryPage() {
   }
 
   const story = storyQuery.data;
+  const hasUpcomingVisit = Boolean(story.next_appointment);
   const nextVisitShort = formatShortDayMonth(story.followup_date);
   const daysUntil = story.days_until_next_visit ?? story.days_until_visit;
   const fastingSuffix = story.next_appointment?.fasting_required === false ? '' : ' · Fasting';
@@ -91,7 +92,9 @@ export function StoryPage() {
         urgentConflicts.length > 0
           ? `${urgentConflicts.length} urgent above`
           : story.top_conflicts.length > 0
-            ? `Before ${nextVisitShort}`
+            ? hasUpcomingVisit
+              ? `Before ${nextVisitShort}`
+              : 'Review before next visit'
             : 'All clear',
       count: story.top_conflicts.length,
       icon: AlertTriangle,
@@ -162,13 +165,24 @@ export function StoryPage() {
               <CalendarCheck className="h-4 w-4" aria-hidden="true" />
               Next visit
             </span>
-            <span className="tabular-nums mt-0.5 text-3xl font-bold text-ink">
-              {formatDaysUntil(daysUntil)}
-            </span>
-            <span className="mt-0.5 text-sm text-muted">
-              {formatClinicalDate(story.followup_date)}
-              {fastingSuffix}
-            </span>
+            {hasUpcomingVisit ? (
+              <>
+                <span className="tabular-nums mt-0.5 text-3xl font-bold text-ink">
+                  {formatDaysUntil(daysUntil)}
+                </span>
+                <span className="mt-0.5 text-sm text-muted">
+                  {formatClinicalDate(story.followup_date)}
+                  {fastingSuffix}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="mt-0.5 text-xl font-bold text-ink">No upcoming visit</span>
+                <span className="mt-0.5 text-sm text-muted">
+                  Tap to add your next appointment
+                </span>
+              </>
+            )}
           </Link>
         </div>
 

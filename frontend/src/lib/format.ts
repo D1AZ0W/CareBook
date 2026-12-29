@@ -62,6 +62,7 @@ export function formatDaysUntil(days: number): string {
   if (days === 0) return 'Today';
   if (days === 1) return '1 day';
   if (days > 1) return `${days} days`;
+  if (days === -1) return 'Yesterday';
   return `${Math.abs(days)} days ago`;
 }
 
@@ -69,5 +70,6 @@ export function formatCountdownAway(days: number): string {
   if (days === 0) return 'Today';
   if (days === 1) return '1 day away';
   if (days > 1) return `${days} days away`;
-  return `${Math.abs(days)} days past`;
+  if (days === -1) return 'Yesterday';
+  return `${Math.abs(days)} days ago`;
 }

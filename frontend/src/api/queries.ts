@@ -60,8 +60,9 @@ export const queryClient = new QueryClient({
     queries: {
       // Keep 127.0.0.1 requests running even when Wi-Fi / internet is off.
       networkMode: 'always',
-      staleTime: 5_000,
+      staleTime: 0,
       refetchOnWindowFocus: 'always',
+      refetchOnReconnect: 'always',
       retry: 1,
     },
     mutations: {
@@ -110,13 +111,17 @@ export const healthQueryOptions = () =>
   queryOptions({
     queryKey: carebookKeys.health(),
     queryFn: () => fetchJson<HealthResponse>('/api/v1/health'),
-    staleTime: 15_000,
+    staleTime: 0,
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
   });
 
 export const storyQueryOptions = () =>
   queryOptions({
     queryKey: carebookKeys.story(),
     queryFn: () => fetchJson<StoryResponse>('/api/v1/story'),
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
   });
 
 export const trendsQueryOptions = () =>
@@ -135,6 +140,8 @@ export const conflictsQueryOptions = () =>
   queryOptions({
     queryKey: carebookKeys.conflicts(),
     queryFn: () => fetchJson<ConflictsResponse>('/api/v1/conflicts'),
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
   });
 
 export const prepQueryOptions = (appointmentId?: number | null) =>
@@ -144,6 +151,8 @@ export const prepQueryOptions = (appointmentId?: number | null) =>
       fetchJson<PrepResponse>(
         appointmentId ? `/api/v1/prep?appointment_id=${appointmentId}` : '/api/v1/prep'
       ),
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
   });
 
 export const documentsQueryOptions = (filters?: { q?: string; provenance_lane?: string }) => {
@@ -171,6 +180,8 @@ export const historyQueryOptions = (filters?: { category?: string }) => {
   return queryOptions({
     queryKey: carebookKeys.history(filters),
     queryFn: () => fetchJson<HistoryListResponse>(`/api/v1/history${qs ? `?${qs}` : ''}`),
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
   });
 };
 
@@ -184,6 +195,8 @@ export const latestDaughterUpdateQueryOptions = () =>
   queryOptions({
     queryKey: carebookKeys.daughterUpdate(),
     queryFn: () => fetchJson<DaughterUpdateDraftOut>('/api/v1/ai/daughter-update/latest'),
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
   });
 
 export const documentExplanationQueryOptions = (docId: number) =>

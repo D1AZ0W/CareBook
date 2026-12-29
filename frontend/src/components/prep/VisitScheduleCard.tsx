@@ -16,7 +16,7 @@ import {
   useDeleteAppointment,
   useUpdateAppointment,
 } from '@/api/queries';
-import type { AppointmentOut, PrepResponse } from '@/api/types';
+import type { AppointmentOut, AppointmentStatus, PrepResponse } from '@/api/types';
 import { useToast } from '@/components/layout/ToastContext';
 import { ProvenanceBadge } from '@/components/provenance/ProvenanceBadge';
 import { formatClinicalDate, formatCountdownAway } from '@/lib/format';
@@ -49,8 +49,14 @@ export function VisitScheduleCard({
   const [apptNotes, setApptNotes] = useState('');
   const [apptFasting, setApptFasting] = useState(false);
   const [showPastVisits, setShowPastVisits] = useState(false);
+  const [outcomeEditingId, setOutcomeEditingId] = useState<number | null>(null);
+  const [outcomeStatus, setOutcomeStatus] = useState<AppointmentStatus>('completed');
+  const [outcomeNotes, setOutcomeNotes] = useState('');
 
   const appointments = prep.appointments ?? [];
+  const isPastAppt = (a: AppointmentOut) =>
+    a.appointment_date < prep.reference_date || a.status !== 'upcoming';
+
   const activeAppt =
     prep.selected_appointment ??
     (selectedAppointmentId !== null
@@ -59,16 +65,23 @@ export function VisitScheduleCard({
     prep.next_appointment ??
     null;
 
+  const activeIsPast = Boolean(activeAppt && isPastAppt(activeAppt));
   const upcomingOthers = appointments.filter(
-    (a) =>
-      a.status === 'upcoming' &&
-      a.appointment_date >= prep.reference_date &&
-      a.id !== activeAppt?.id
+    (a) => !isPastAppt(a) && a.id !== activeAppt?.id
   );
-  const pastVisits = appointments.filter(
-    (a) => a.appointment_date < prep.reference_date && a.id !== activeAppt?.id
-  );
+  const pastVisits = appointments.filter((a) => isPastAppt(a) && a.id !== activeAppt?.id);
+  const pastVisitsExpanded = showPastVisits || !prep.next_appointment;
   const appointmentSaving = createAppointment.isPending || updateAppointment.isPending;
+
+  const statusBadge = (status: AppointmentStatus) => {
+    if (status === 'completed') {
+      return { label: 'Attended', className: 'bg-mint-tint text-teal-brand' };
+    }
+    if (status === 'cancelled') {
+      return { label: 'Did not go', className: 'bg-paper text-muted border border-border-soft' };
+    }
+    return { label: 'Not recorded yet', className: 'bg-amber-soft/80 text-amber-ink' };
+  };
 
   const activeDaysUntil = activeAppt
     ? Math.round(
@@ -86,10 +99,35 @@ export function VisitScheduleCard({
   function openCreateAppointment() {
     setFormMode({ mode: 'create' });
     setApptTitle('');
-    setApptDate(prep.followup_date);
+    setApptDate(prep.next_appointment ? prep.followup_date : prep.reference_date);
     setApptLocation('');
     setApptNotes('');
     setApptFasting(false);
+  }
+
+  function openOutcomeEditor(appt: AppointmentOut) {
+    setOutcomeEditingId(appt.id);
+    setOutcomeStatus(appt.status);
+    setOutcomeNotes(appt.notes);
+  }
+
+  function handleSaveOutcome(e: FormEvent, appt: AppointmentOut) {
+    e.preventDefault();
+    updateAppointment.mutate(
+      {
+        id: appt.id,
+        payload: {
+          status: outcomeStatus,
+          notes: outcomeNotes.trim(),
+        },
+      },
+      {
+        onSuccess: () => {
+          setOutcomeEditingId(null);
+          notify('Saved visit outcome.');
+        },
+      }
+    );
   }
 
   function openEditAppointment(appt: AppointmentOut) {
@@ -186,49 +224,77 @@ export function VisitScheduleCard({
               <CalendarCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>
                 Maya Example ·{' '}
-                {activeAppt?.location
-                  ? `${activeAppt.location}`
-                  : activeDaysUntil < 0
-                    ? 'Past visit'
-                    : 'Upcoming visit'}
+                {!activeAppt
+                  ? 'Visit Prep'
+                  : activeAppt.location
+                    ? `${activeAppt.location}`
+                    : activeIsPast
+                      ? 'Past visit'
+                      : 'Upcoming visit'}
               </span>
             </p>
             <h1 className="mt-1.5 text-3xl font-bold tracking-tight text-ink">
-              {activeAppt?.title ?? 'Visit Prep'}
+              {activeAppt?.title ?? 'No upcoming appointment scheduled'}
             </h1>
-            <p className="tabular-nums mt-2 text-base text-ink/85">
-              <strong className="font-semibold text-ink">
-                {formatClinicalDate(activeAppt?.appointment_date ?? prep.followup_date)} ·{' '}
-                {formatCountdownAway(activeDaysUntil)}
-              </strong>{' '}
-              (from {formatClinicalDate(prep.reference_date)}). {prep.fasting_note}
-            </p>
+            {activeAppt ? (
+              <p className="tabular-nums mt-2 text-base text-ink/85">
+                <strong className="font-semibold text-ink">
+                  {formatClinicalDate(activeAppt.appointment_date)} ·{' '}
+                  {formatCountdownAway(activeDaysUntil)}
+                </strong>{' '}
+                (from {formatClinicalDate(prep.reference_date)}). {prep.fasting_note}
+              </p>
+            ) : (
+              <p className="mt-2 text-base text-ink/85">
+                All scheduled appointment dates have passed as of{' '}
+                {formatClinicalDate(prep.reference_date)}. Add your next visit, or open a past
+                visit below to record what happened.
+              </p>
+            )}
             {activeAppt?.notes ? (
               <p className="mt-1.5 text-sm leading-relaxed text-ink/80">{activeAppt.notes}</p>
             ) : null}
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              {activeAppt?.source_type === 'document' ? (
-                <ProvenanceBadge
-                  lane="medical_record"
-                  docId={activeAppt.source_doc_id}
-                  docTitle={activeAppt.source_doc_title ?? 'Outpatient visit note'}
-                  docDate={activeAppt.source_doc_date ?? '2026-11-10'}
-                />
-              ) : activeAppt?.source_type === 'my_history' ? (
-                <ProvenanceBadge lane="my_history" labelOverride="My History" />
-              ) : null}
-              {activeAppt?.original_doc_date &&
-              activeAppt.appointment_date !== activeAppt.original_doc_date ? (
-                <span className="inline-flex items-center rounded-full border border-history-ink/20 bg-history-soft px-3 py-1 text-xs font-medium text-history-ink">
-                  Rescheduled in My History · Clinic note recorded{' '}
-                  {formatClinicalDate(activeAppt.original_doc_date)}
-                </span>
-              ) : null}
-            </div>
+            {activeAppt ? (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {activeIsPast ? (
+                  <span
+                    className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold ${statusBadge(activeAppt.status).className}`}
+                  >
+                    {statusBadge(activeAppt.status).label}
+                  </span>
+                ) : null}
+                {activeAppt.source_type === 'document' ? (
+                  <ProvenanceBadge
+                    lane="medical_record"
+                    docId={activeAppt.source_doc_id}
+                    docTitle={activeAppt.source_doc_title ?? 'Outpatient visit note'}
+                    docDate={activeAppt.source_doc_date ?? '2026-11-10'}
+                  />
+                ) : (
+                  <ProvenanceBadge lane="my_history" labelOverride="My History" />
+                )}
+                {activeAppt.original_doc_date &&
+                activeAppt.appointment_date !== activeAppt.original_doc_date ? (
+                  <span className="inline-flex items-center rounded-full border border-history-ink/20 bg-history-soft px-3 py-1 text-xs font-medium text-history-ink">
+                    Rescheduled in My History · Clinic note recorded{' '}
+                    {formatClinicalDate(activeAppt.original_doc_date)}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           <div className="no-print flex flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">
-            {activeAppt ? (
+            {activeAppt && activeIsPast ? (
+              <button
+                type="button"
+                onClick={() => openOutcomeEditor(activeAppt)}
+                className="pressable inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-teal-brand/30 bg-paper-surface px-4 py-2 text-sm font-semibold text-teal-brand hover:bg-white"
+              >
+                <Pencil className="h-4 w-4" aria-hidden="true" />
+                Record what happened
+              </button>
+            ) : activeAppt ? (
               <button
                 type="button"
                 onClick={() => openEditAppointment(activeAppt)}
@@ -250,24 +316,113 @@ export function VisitScheduleCard({
                 Remove
               </button>
             ) : null}
+            {activeAppt && activeIsPast ? (
+              <button
+                type="button"
+                onClick={() => onSelectAppointment(null)}
+                className="pressable inline-flex min-h-11 items-center justify-center rounded-xl border border-border-soft bg-paper-surface px-3.5 py-2 text-sm font-medium text-ink hover:bg-white"
+              >
+                Back to current
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={openCreateAppointment}
-              className="pressable inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-teal-brand/30 bg-paper-surface px-4 py-2 text-sm font-semibold text-teal-brand hover:bg-white"
+              className={`pressable inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold ${
+                activeAppt
+                  ? 'border border-teal-brand/30 bg-paper-surface text-teal-brand hover:bg-white'
+                  : 'bg-teal-brand text-white hover:bg-teal-brand-hover'
+              }`}
             >
               <CalendarPlus className="h-4 w-4" aria-hidden="true" />
-              Add visit
+              {activeAppt ? 'Add visit' : 'Add next appointment'}
             </button>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="pressable inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-brand px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-brand-hover"
-            >
-              <Printer className="h-4 w-4" aria-hidden="true" />
-              Print this visit
-            </button>
+            {activeAppt ? (
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="pressable inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-brand px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-brand-hover"
+              >
+                <Printer className="h-4 w-4" aria-hidden="true" />
+                Print this visit
+              </button>
+            ) : null}
           </div>
         </div>
+
+        {activeAppt && outcomeEditingId === activeAppt.id ? (
+          <form
+            onSubmit={(e) => handleSaveOutcome(e, activeAppt)}
+            className="no-print space-y-3 rounded-2xl border border-teal-brand/25 bg-paper-surface p-4 sm:p-5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-ink">
+                Record what happened at this visit
+              </h2>
+              <button
+                type="button"
+                onClick={() => setOutcomeEditingId(null)}
+                aria-label="Close outcome form"
+                className="pressable inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border-soft bg-paper text-muted hover:text-ink"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  { value: 'upcoming', label: 'Not recorded yet' },
+                  { value: 'completed', label: 'Attended' },
+                  { value: 'cancelled', label: 'Did not go' },
+                ] as { value: AppointmentStatus; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={outcomeStatus === opt.value}
+                  onClick={() => setOutcomeStatus(opt.value)}
+                  className={`pressable min-h-10 rounded-xl border px-3.5 py-1.5 text-sm font-medium ${
+                    outcomeStatus === opt.value
+                      ? 'border-teal-brand bg-mint-tint text-teal-brand'
+                      : 'border-border-soft bg-paper text-muted hover:text-ink'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <div>
+              <label htmlFor="visit-outcome-notes" className="mb-1 block text-sm font-medium text-ink">
+                What happened / notes
+              </label>
+              <textarea
+                id="visit-outcome-notes"
+                rows={3}
+                value={outcomeNotes}
+                onChange={(e) => setOutcomeNotes(e.target.value)}
+                placeholder="e.g. Dr. confirmed my dose, or I plan to rebook next week…"
+                className="w-full rounded-xl border border-border-soft bg-paper px-3.5 py-2 text-base text-ink placeholder:text-muted"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setOutcomeEditingId(null)}
+                className="pressable min-h-10 rounded-xl border border-border-soft bg-paper px-4 py-1.5 text-sm font-medium text-ink"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={updateAppointment.isPending}
+                className="pressable inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-teal-brand px-4 py-1.5 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-50"
+              >
+                <Save className="h-4 w-4" aria-hidden="true" />
+                Save visit note
+              </button>
+            </div>
+          </form>
+        ) : null}
 
         {activeFormMode ? (
           <form
@@ -492,49 +647,65 @@ export function VisitScheduleCard({
         <section className="no-print rounded-2xl border border-border-soft bg-paper-surface px-4 py-3">
           <button
             type="button"
-            aria-expanded={showPastVisits}
+            aria-expanded={pastVisitsExpanded}
             onClick={() => setShowPastVisits((prev) => !prev)}
             className="pressable flex min-h-10 w-full items-center justify-between text-left text-sm font-medium text-muted hover:text-ink"
           >
             <span>Past visits ({pastVisits.length})</span>
-            {showPastVisits ? (
+            {pastVisitsExpanded ? (
               <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
             ) : (
               <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
             )}
           </button>
-          {showPastVisits ? (
+          {pastVisitsExpanded ? (
             <ul className="mt-2 divide-y divide-border-soft/70 border-t border-border-soft/70">
-              {pastVisits.map((appt) => (
-                <li key={appt.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-ink/80">{appt.title}</p>
-                    <p className="tabular-nums text-xs text-muted">
-                      {formatClinicalDate(appt.appointment_date)}
-                      {appt.location ? ` · ${appt.location}` : ''}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onSelectAppointment(appt.id)}
-                      className="pressable min-h-9 rounded-lg border border-border-soft px-2.5 text-xs font-medium text-muted hover:text-ink"
-                    >
-                      View
-                    </button>
-                    {appt.source_type === 'my_history' ? (
+              {pastVisits.map((appt) => {
+                const badge = statusBadge(appt.status);
+                return (
+                  <li
+                    key={appt.id}
+                    className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-medium text-ink/85">{appt.title}</p>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${badge.className}`}
+                        >
+                          {badge.label}
+                        </span>
+                      </div>
+                      <p className="tabular-nums text-xs text-muted">
+                        {formatClinicalDate(appt.appointment_date)}
+                        {appt.location ? ` · ${appt.location}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => handleDeleteAppointment(appt)}
-                        aria-label={`Remove ${appt.title}`}
-                        className="pressable inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border-soft text-muted hover:bg-urgent-soft hover:text-urgent-ink"
+                        onClick={() => {
+                          onSelectAppointment(appt.id);
+                          openOutcomeEditor(appt);
+                        }}
+                        className="pressable min-h-9 rounded-lg border border-border-soft px-2.5 text-xs font-medium text-teal-brand hover:bg-mint-tint"
                       >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Record / View
                       </button>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
+                      {appt.source_type === 'my_history' ? (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAppointment(appt)}
+                          aria-label={`Remove ${appt.title}`}
+                          className="pressable inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border-soft text-muted hover:bg-urgent-soft hover:text-urgent-ink"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      ) : null}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           ) : null}
         </section>

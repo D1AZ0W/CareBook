@@ -114,7 +114,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const hasUrgent = actionableConflicts.some((c) => c.severity === 'urgent');
   const hasAmber = actionableConflicts.some((c) => c.severity === 'amber');
   const questionsCount = prepQuery.data?.questions.length ?? 0;
-  const nextVisitDate = prepQuery.data?.followup_date ?? storyQuery.data?.followup_date ?? null;
+  const hasUpcomingVisit = Boolean(
+    prepQuery.data?.next_appointment ?? storyQuery.data?.next_appointment
+  );
+  const scheduleLoaded = Boolean(prepQuery.data || storyQuery.data);
+  const nextVisitDate = hasUpcomingVisit
+    ? (prepQuery.data?.followup_date ?? storyQuery.data?.followup_date ?? null)
+    : null;
   const nextVisitShort = nextVisitDate ? formatShortDayMonth(nextVisitDate) : null;
   const currentRefDate = healthQuery.data?.reference_date ?? '2026-12-28';
   const defaultRefDate = healthQuery.data?.default_reference_date ?? '2026-12-28';
@@ -125,14 +131,19 @@ export function AppShell({ children }: { children: ReactNode }) {
     storyQuery.data?.days_until_next_visit ??
     storyQuery.data?.days_until_visit ??
     null;
-  const countdownSummary =
-    nextVisitShort && daysUntil !== null
-      ? daysUntil === 0
-        ? `Visit today (${nextVisitShort})`
-        : daysUntil > 0
-          ? `${formatDaysUntil(daysUntil)} to ${nextVisitShort}`
-          : `${Math.abs(daysUntil)} days past ${nextVisitShort}`
-      : 'Next visit loading';
+  const countdownSummary = !scheduleLoaded
+    ? 'Next visit loading'
+    : !hasUpcomingVisit
+      ? 'No upcoming visit scheduled'
+      : nextVisitShort && daysUntil !== null
+        ? daysUntil === 0
+          ? `Visit today (${nextVisitShort})`
+          : daysUntil > 0
+            ? `${formatDaysUntil(daysUntil)} to ${nextVisitShort}`
+            : daysUntil === -1
+              ? `Yesterday (${nextVisitShort})`
+              : `${Math.abs(daysUntil)} days ago (${nextVisitShort})`
+        : 'Next visit loading';
 
   useEffect(() => {
     if (infoOpen) {
@@ -357,7 +368,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               className="pressable inline-flex min-h-10 items-center gap-2 whitespace-nowrap rounded-full border border-teal-brand/25 bg-mint-tint px-3.5 py-1.5 text-sm font-semibold text-teal-brand hover:bg-teal-brand/10"
             >
               <CalendarCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{nextVisitShort ? `Next visit · ${nextVisitShort}` : 'Next visit'}</span>
+              <span>
+                {hasUpcomingVisit && nextVisitShort
+                  ? `Next visit · ${nextVisitShort}`
+                  : 'Visit prep'}
+              </span>
               <span className="tabular-nums inline-flex min-w-5 items-center justify-center rounded-full bg-teal-brand px-1.5 py-0.5 text-xs font-bold leading-none text-white">
                 {questionsCount}
               </span>
@@ -394,14 +409,14 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Link
               to="/prep"
               aria-label={
-                nextVisitShort
+                hasUpcomingVisit && nextVisitShort
                   ? `Next visit ${nextVisitShort}, ${questionsCount} questions`
-                  : `Next visit, ${questionsCount} questions`
+                  : `Visit prep, ${questionsCount} questions`
               }
               className="pressable inline-flex min-h-9 items-center gap-1 whitespace-nowrap rounded-full border border-teal-brand/25 bg-mint-tint px-2.5 py-1 text-xs font-semibold text-teal-brand"
             >
               <CalendarCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{nextVisitShort ?? 'Visit'}</span>
+              <span>{hasUpcomingVisit && nextVisitShort ? nextVisitShort : 'Prep'}</span>
               <span className="tabular-nums inline-flex min-w-4.5 items-center justify-center rounded-full bg-teal-brand px-1 py-0.5 text-[11px] font-bold leading-none text-white">
                 {questionsCount}
               </span>
