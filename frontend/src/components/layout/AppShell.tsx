@@ -24,10 +24,18 @@ import {
   prepQueryOptions,
   storyQueryOptions,
   useResetDemoData,
+  useSetDemoReferenceDate,
 } from '@/api/queries';
 import { useToast } from '@/components/layout/ToastContext';
 import { useLiveChecks } from '@/components/safety/LiveChecksContext';
-import { formatDaysUntil, formatShortDayMonth } from '@/lib/format';
+import { formatClinicalDate, formatDaysUntil, formatShortDayMonth } from '@/lib/format';
+
+function addOneDayIso(isoDate: string): string | null {
+  const ms = Date.parse(`${isoDate}T00:00:00Z`);
+  if (Number.isNaN(ms)) return null;
+  const next = new Date(ms + 86_400_000);
+  return next.toISOString().slice(0, 10);
+}
 
 const NAV_ITEMS = [
   { to: '/' as const, label: 'My Story', icon: HeartPulse },
@@ -48,10 +56,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   const conflictsQuery = useQuery(conflictsQueryOptions());
   const prepQuery = useQuery(prepQueryOptions());
   const resetDemo = useResetDemoData();
+  const setDemoDate = useSetDemoReferenceDate();
   const { notify } = useToast();
   const { openChecks } = useLiveChecks();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [demoDateInput, setDemoDateInput] = useState('');
 
   const ollamaReady = isOllamaReady(healthQuery.data?.ollama);
   const ollamaLabel = getOllamaStatusLabel(healthQuery.data?.ollama);
@@ -106,6 +116,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const questionsCount = prepQuery.data?.questions.length ?? 0;
   const nextVisitDate = prepQuery.data?.followup_date ?? storyQuery.data?.followup_date ?? null;
   const nextVisitShort = nextVisitDate ? formatShortDayMonth(nextVisitDate) : null;
+  const currentRefDate = healthQuery.data?.reference_date ?? '2026-12-28';
+  const defaultRefDate = healthQuery.data?.default_reference_date ?? '2026-12-28';
+  const isCustomRefDate = Boolean(healthQuery.data?.is_custom_reference_date);
+  const dayAfterNextVisit = nextVisitDate ? addOneDayIso(nextVisitDate) : null;
   const daysUntil =
     prepQuery.data?.days_until_next_visit ??
     storyQuery.data?.days_until_next_visit ??
@@ -119,6 +133,12 @@ export function AppShell({ children }: { children: ReactNode }) {
           ? `${formatDaysUntil(daysUntil)} to ${nextVisitShort}`
           : `${Math.abs(daysUntil)} days past ${nextVisitShort}`
       : 'Next visit loading';
+
+  useEffect(() => {
+    if (infoOpen) {
+      setDemoDateInput(currentRefDate);
+    }
+  }, [infoOpen, currentRefDate]);
 
   useEffect(() => {
     if (!confirmOpen && !infoOpen) return;
@@ -135,6 +155,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   function isActive(to: string): boolean {
     if (to === '/') return pathname === '/';
     return pathname === to || pathname.startsWith(`${to}/`);
+  }
+
+  function handleApplyDemoDate(nextIso: string | null) {
+    setDemoDate.mutate(nextIso, {
+      onSuccess: (res) => {
+        setDemoDateInput(res.reference_date);
+        notify(
+          res.is_custom
+            ? `Demo date set to ${formatClinicalDate(res.reference_date)}.`
+            : `Demo date restored to ${formatClinicalDate(res.reference_date)}.`
+        );
+      },
+    });
   }
 
   function handleConfirmReset() {
@@ -296,7 +329,13 @@ export function AppShell({ children }: { children: ReactNode }) {
         {/* Desktop Top Utility Bar */}
         <header className="no-print sticky top-0 z-30 hidden items-center justify-between border-b border-border-soft/80 bg-paper/95 px-10 py-2.5 backdrop-blur-sm lg:flex">
           <p className="tabular-nums text-xs font-medium text-muted">
-            Maya Example · {countdownSummary}
+            Maya Example ·{' '}
+            {isCustomRefDate ? (
+              <span className="font-semibold text-amber-ink">
+                Demo date: {formatClinicalDate(currentRefDate)} ·{' '}
+              </span>
+            ) : null}
+            {countdownSummary}
           </p>
           <div className="flex items-center gap-2">
             <button
@@ -371,9 +410,15 @@ export function AppShell({ children }: { children: ReactNode }) {
               type="button"
               onClick={() => setInfoOpen(true)}
               aria-label="About demo and reset options"
-              className="pressable inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border-soft bg-paper text-muted hover:bg-mint-tint hover:text-ink"
+              className="pressable relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border-soft bg-paper text-muted hover:bg-mint-tint hover:text-ink"
             >
               <Info className="h-4 w-4" aria-hidden="true" />
+              {isCustomRefDate ? (
+                <span
+                  className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-amber-notice"
+                  aria-hidden="true"
+                />
+              ) : null}
             </button>
           </div>
         </header>
@@ -468,10 +513,55 @@ export function AppShell({ children }: { children: ReactNode }) {
               <div className="flex justify-between gap-2">
                 <dt>Reference date</dt>
                 <dd className="tabular-nums font-medium text-ink">
-                  {healthQuery.data?.reference_date ?? '2026-12-28'}
+                  {currentRefDate}{' '}
+                  <span className="text-muted">
+                    ({isCustomRefDate ? 'simulated' : 'default'})
+                  </span>
                 </dd>
               </div>
             </dl>
+            <div className="space-y-2 rounded-xl border border-border-soft bg-paper p-3">
+              <label htmlFor="demo-ref-date" className="block text-xs font-semibold text-ink">
+                Simulate demo date
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="demo-ref-date"
+                  type="date"
+                  value={demoDateInput}
+                  onChange={(e) => setDemoDateInput(e.target.value)}
+                  className="min-h-11 min-w-0 flex-1 rounded-xl border border-border-soft bg-paper-surface px-3 text-base text-ink"
+                />
+                <button
+                  type="button"
+                  disabled={!demoDateInput || setDemoDate.isPending}
+                  onClick={() => handleApplyDemoDate(demoDateInput)}
+                  className="pressable min-h-11 shrink-0 rounded-xl bg-teal-brand px-3.5 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-50"
+                >
+                  Apply
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  disabled={setDemoDate.isPending}
+                  onClick={() => handleApplyDemoDate(null)}
+                  className="pressable rounded-lg border border-border-soft bg-paper-surface px-2.5 py-1 text-xs font-medium text-ink hover:bg-mint-tint disabled:opacity-50"
+                >
+                  {formatClinicalDate(defaultRefDate)} (default)
+                </button>
+                {dayAfterNextVisit ? (
+                  <button
+                    type="button"
+                    disabled={setDemoDate.isPending}
+                    onClick={() => handleApplyDemoDate(dayAfterNextVisit)}
+                    className="pressable rounded-lg border border-teal-brand/25 bg-mint-tint px-2.5 py-1 text-xs font-medium text-teal-brand hover:bg-teal-brand/10 disabled:opacity-50"
+                  >
+                    Day after next visit ({formatShortDayMonth(dayAfterNextVisit)})
+                  </button>
+                ) : null}
+              </div>
+            </div>
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <button
                 type="button"

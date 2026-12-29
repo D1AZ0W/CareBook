@@ -435,11 +435,19 @@ export interface OllamaStatus {
 export interface HealthResponse {
   status: 'ok';
   reference_date: string;
+  default_reference_date?: string | null;
+  is_custom_reference_date?: boolean;
   followup_date: string;
   documents_count: number;
   chunks_count: number;
   fts_count: number;
   ollama: OllamaStatus;
+}
+
+export interface DemoReferenceDateResponse {
+  reference_date: string;
+  default_reference_date: string;
+  is_custom: boolean;
 }
 
 export interface DemoResetResponse {
@@ -546,6 +554,8 @@ export interface DaughterUpdateDraftOut {
   citations: AiCitation[];
   used_fallback: boolean;
   verified_numbers_ok: boolean;
+  is_stale?: boolean;
+  stale_reason?: string | null;
   model: string | null;
   updated_at: string;
 }

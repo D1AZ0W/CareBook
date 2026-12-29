@@ -104,6 +104,12 @@ export function TrendSparkCard({ metric }: TrendSparkCardProps) {
       </div>
 
       <p className="mt-1 text-sm text-teal-brand">{metric.status_label}</p>
+      {metric.metric_key === 'hba1c' ? (
+        <p className="mt-1 text-xs leading-relaxed text-muted">
+          Below 5.7% is the lab range for people without diabetes. Your doctor sets your personal
+          target and noted your blood sugar is well controlled (10 Nov).
+        </p>
+      ) : null}
 
       {points.length > 0 ? (
         <div className="mt-3 rounded-xl bg-paper px-2 py-1.5">

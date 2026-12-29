@@ -1,11 +1,12 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import {
   Check,
   ChevronDown,
   ChevronUp,
   Loader2,
+  Pill,
   Plus,
   Send,
   Sparkles,
@@ -96,6 +97,20 @@ function getModeBadge(answer: ChatMessageOut, ollamaReady: boolean) {
   };
 }
 
+function isMedicineRelatedAnswer(answer: ChatMessageOut, question: string): boolean {
+  if (
+    answer.source_rule_code &&
+    /METFORMIN|MED|STRIP|STATIN|AMLODIPINE|AZITHROMYCIN|LOSARTAN|ATORVASTATIN/.test(
+      answer.source_rule_code
+    )
+  ) {
+    return true;
+  }
+  return /\b(medicine|medicines|strip|strips|metformin|losartan|atorvastatin|amlodipine|azithromycin|dose)\b/i.test(
+    `${question} ${answer.content}`
+  );
+}
+
 export function AskPage() {
   const navigate = useNavigate({ from: '/ask' });
   const search = useSearch({ from: '/ask' });
@@ -120,8 +135,10 @@ export function AskPage() {
   const ollamaReady = isOllamaReady(healthQuery.data?.ollama);
   const messages = chatQuery.data?.items ?? [];
   const turns = useMemo(() => pairMessagesToTurns(messages), [messages]);
-  const latestTurn = turns[0] ?? null;
-  const earlierTurns = turns.slice(1);
+  const answeredTurns = useMemo(() => turns.filter((t) => t.answer !== null), [turns]);
+  const isAnswering = askMutation.isPending && Boolean(pendingQuestion);
+  const latestTurn = isAnswering ? null : (answeredTurns[0] ?? null);
+  const earlierTurns = isAnswering ? answeredTurns : answeredTurns.slice(1);
 
   const askedQuestions = useMemo(() => {
     const set = new Set<string>();
@@ -201,9 +218,10 @@ export function AskPage() {
     });
   }
 
-  function renderAnswerBody(answer: ChatMessageOut) {
+  function renderAnswerBody(answer: ChatMessageOut, question: string) {
     const added = isAlreadyInQuestions(answer);
     const modeBadge = getModeBadge(answer, ollamaReady);
+    const showMedsLink = isMedicineRelatedAnswer(answer, question);
 
     return (
       <div className="space-y-3">
@@ -253,24 +271,36 @@ export function AskPage() {
           </div>
         ) : null}
 
-        {answer.suggested_doctor_question ? (
-          <div className="pt-0.5">
-            {added ? (
-              <span className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-teal-brand/20 bg-mint-tint px-3.5 py-1.5 text-sm font-medium text-teal-brand">
-                <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-                In your visit questions
-              </span>
-            ) : (
-              <button
-                type="button"
-                onClick={() => handleAddToPrep(answer)}
-                disabled={addQuestion.isPending}
-                className="pressable inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-teal-brand px-4 py-2 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-60"
+        {answer.suggested_doctor_question || showMedsLink ? (
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            {answer.suggested_doctor_question ? (
+              added ? (
+                <span className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-teal-brand/20 bg-mint-tint px-3.5 py-1.5 text-sm font-medium text-teal-brand">
+                  <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  In your visit questions
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleAddToPrep(answer)}
+                  disabled={addQuestion.isPending}
+                  className="pressable inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-teal-brand px-4 py-2 text-sm font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-60"
+                >
+                  <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  Add to visit questions
+                </button>
+              )
+            ) : null}
+            {showMedsLink ? (
+              <Link
+                to="/history"
+                search={{ tab: 'medicines', filter: 'all' }}
+                className="pressable inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-teal-brand/25 bg-paper-surface px-3.5 py-2 text-sm font-semibold text-teal-brand hover:bg-mint-tint"
               >
-                <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                Add to visit questions
-              </button>
-            )}
+                <Pill className="h-4 w-4 shrink-0" aria-hidden="true" />
+                Open Medicines &amp; Strips
+              </Link>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -435,7 +465,7 @@ export function AskPage() {
             role="status"
             className="space-y-3 rounded-2xl border border-teal-brand/25 bg-mint-tint p-4 sm:p-5"
           >
-            <p className="text-xs font-medium text-teal-brand">You asked</p>
+            <p className="text-xs font-medium text-teal-brand">Answering now…</p>
             <p className="text-base font-semibold text-ink">{pendingQuestion}</p>
             <div className="flex items-center gap-2.5 text-sm font-medium text-teal-brand">
               <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
@@ -471,28 +501,22 @@ export function AskPage() {
         ) : null}
 
         {latestTurn ? (
-          askMutation.isPending && pendingQuestion ? (
-            <p className="rounded-xl border border-border-soft bg-paper-surface px-4 py-2.5 text-xs text-muted">
-              Previous question: “{latestTurn.question}” — waiting for your new answer.
-            </p>
-          ) : (
-            <article
-              key={latestTurn.id}
-              className="space-y-4 rounded-2xl border border-border-soft bg-paper-surface p-4 sm:p-5"
-            >
-              <div className="border-b border-border-soft/70 pb-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-                  <span className="font-semibold text-teal-brand">Latest question</span>
-                  <span className="tabular-nums">{formatChatTimestamp(latestTurn.askedAt)}</span>
-                </div>
-                <p className="mt-1 text-base font-semibold text-ink sm:text-lg">
-                  {latestTurn.question}
-                </p>
+          <article
+            key={latestTurn.id}
+            className="space-y-4 rounded-2xl border border-border-soft bg-paper-surface p-4 sm:p-5"
+          >
+            <div className="border-b border-border-soft/70 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                <span className="font-semibold text-teal-brand">Latest question</span>
+                <span className="tabular-nums">{formatChatTimestamp(latestTurn.askedAt)}</span>
               </div>
+              <p className="mt-1 text-base font-semibold text-ink sm:text-lg">
+                {latestTurn.question}
+              </p>
+            </div>
 
-              {latestTurn.answer ? renderAnswerBody(latestTurn.answer) : null}
-            </article>
-          )
+            {latestTurn.answer ? renderAnswerBody(latestTurn.answer, latestTurn.question) : null}
+          </article>
         ) : null}
 
         {earlierTurns.length > 0 ? (
@@ -556,7 +580,7 @@ export function AskPage() {
                           </span>
                         </div>
                         <p className="text-sm font-semibold text-ink">{turn.question}</p>
-                        {turn.answer ? renderAnswerBody(turn.answer) : null}
+                        {turn.answer ? renderAnswerBody(turn.answer, turn.question) : null}
                       </div>
                     ) : null}
                   </li>

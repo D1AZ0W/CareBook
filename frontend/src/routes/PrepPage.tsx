@@ -84,6 +84,7 @@ export function PrepPage() {
   ]);
   const [customDraft, setCustomDraft] = useState('');
   const [draftDirty, setDraftDirty] = useState(false);
+  const [dismissedStaleReason, setDismissedStaleReason] = useState<string | null>(null);
 
   const prep = prepQuery.data;
   const activeAppt = prep?.selected_appointment ?? prep?.next_appointment ?? null;
@@ -112,8 +113,17 @@ export function PrepPage() {
   }, [latestDraft, draftDirty]);
 
   const isDraftOutOfSync = !sameSelection(topics, appliedTopics, tone, appliedTone);
+  const isDraftStale = Boolean(
+    latestDraft?.is_stale &&
+      dismissedStaleReason !== latestDraft.stale_reason &&
+      !draftDirty
+  );
 
-  function refreshTemplatePreview(nextTopics: DaughterTopic[], nextTone: DaughterTone) {
+  function refreshTemplatePreview(
+    nextTopics: DaughterTopic[],
+    nextTone: DaughterTone,
+    { persist = false }: { persist?: boolean } = {}
+  ) {
     previewDraft.mutate(
       { topics: nextTopics, tone: nextTone },
       {
@@ -122,6 +132,15 @@ export function PrepPage() {
           setAppliedTopics(nextTopics);
           setAppliedTone(nextTone);
           setDraftDirty(false);
+          if (persist) {
+            setDismissedStaleReason(null);
+            saveDraft.mutate(
+              { draft_text: res.draft_text, topics: nextTopics, tone: nextTone },
+              {
+                onSuccess: () => notify('Draft updated with your latest visit details.'),
+              }
+            );
+          }
         },
       }
     );
@@ -203,7 +222,7 @@ export function PrepPage() {
   }
 
   async function handleCopyUpdate() {
-    if (isDraftOutOfSync || !customDraft.trim()) return;
+    if (isDraftOutOfSync || isDraftStale || !customDraft.trim()) return;
     try {
       await navigator.clipboard.writeText(customDraft);
       notify('Copied update — ready to paste into WhatsApp or SMS.');
@@ -311,7 +330,7 @@ export function PrepPage() {
 
         <form onSubmit={handleAddCustomQuestion} className="no-print flex flex-col gap-2 sm:flex-row">
           <label htmlFor="new-question" className="sr-only">
-            Add your own question for Dr. A. Sample
+            Add a question for {activeAppt?.title ?? 'this visit'}
           </label>
           <input
             id="new-question"
@@ -319,7 +338,7 @@ export function PrepPage() {
             autoComplete="off"
             value={newQuestion}
             onChange={(e) => setNewQuestion(e.target.value)}
-            placeholder="Add your own question for your next visit…"
+            placeholder="Add a question for this visit…"
             className="min-h-12 flex-1 rounded-xl border border-border-soft bg-paper px-4 py-2 text-ink placeholder:text-muted"
           />
           <button
@@ -534,7 +553,7 @@ export function PrepPage() {
           })}
         </div>
 
-        {isDraftOutOfSync ? (
+        {isDraftStale || isDraftOutOfSync ? (
           <div
             role="status"
             className="flex flex-col gap-3 rounded-2xl border border-amber-notice/35 bg-amber-soft/75 p-4 text-sm text-ink sm:flex-row sm:items-center sm:justify-between"
@@ -545,28 +564,34 @@ export function PrepPage() {
                 aria-hidden="true"
               />
               <p>
-                Your topic or tone buttons changed, so this message may still contain sections you
-                turned off. Update the preview before copying.
+                {isDraftStale
+                  ? latestDraft?.stale_reason ??
+                    'Your upcoming visit or demo date changed. Refresh this draft before copying.'
+                  : 'Your topic or tone buttons changed, so this message may still contain sections you turned off. Update the preview before copying.'}
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => refreshTemplatePreview(topics, tone)}
-                className="pressable inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-teal-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-brand-hover"
+                disabled={previewDraft.isPending || saveDraft.isPending}
+                onClick={() => refreshTemplatePreview(topics, tone, { persist: isDraftStale })}
+                className="pressable inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-teal-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-brand-hover disabled:opacity-60"
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                Update preview
+                {isDraftStale ? 'Refresh draft' : 'Update preview'}
               </button>
               <button
                 type="button"
                 onClick={() => {
+                  if (isDraftStale) {
+                    setDismissedStaleReason(latestDraft?.stale_reason ?? null);
+                  }
                   setAppliedTopics(topics);
                   setAppliedTone(tone);
                 }}
                 className="pressable min-h-9 rounded-lg border border-amber-notice/40 bg-paper-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-white"
               >
-                Keep my edits
+                {isDraftStale ? 'Keep saved wording' : 'Keep my edits'}
               </button>
             </div>
           </div>
@@ -629,7 +654,7 @@ export function PrepPage() {
           </button>
           <button
             type="button"
-            disabled={!customDraft.trim() || isDraftOutOfSync}
+            disabled={!customDraft.trim() || isDraftOutOfSync || isDraftStale}
             onClick={() => void handleCopyUpdate()}
             className="pressable inline-flex min-h-11 items-center gap-2 rounded-xl border border-teal-brand/30 bg-mint-tint px-4 py-2 text-sm font-semibold text-teal-brand hover:bg-teal-brand/10 disabled:opacity-50"
           >

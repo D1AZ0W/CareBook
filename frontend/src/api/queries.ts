@@ -1,4 +1,5 @@
 import {
+  focusManager,
   MutationCache,
   QueryClient,
   queryOptions,
@@ -18,6 +19,7 @@ import type {
   DaughterUpdateDraftOut,
   DaughterUpdateGenerateRequest,
   DaughterUpdateSaveRequest,
+  DemoReferenceDateResponse,
   DemoResetResponse,
   DoctorQuestionCreate,
   DoctorQuestionOut,
@@ -67,6 +69,21 @@ export const queryClient = new QueryClient({
     },
   },
 });
+
+if (typeof window !== 'undefined') {
+  focusManager.setEventListener((handleFocus) => {
+    const onVisibility = () => handleFocus(document.visibilityState !== 'hidden');
+    const onFocus = () => handleFocus(true);
+    window.addEventListener('visibilitychange', onVisibility, false);
+    window.addEventListener('focus', onFocus, false);
+    window.addEventListener('pageshow', onFocus, false);
+    return () => {
+      window.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pageshow', onFocus);
+    };
+  });
+}
 
 export const carebookKeys = {
   all: ['carebook'] as const,
@@ -231,6 +248,18 @@ export function useDeleteHistoryItem() {
       qc.setQueryData(carebookKeys.conflicts(), res.conflicts);
       return invalidateClinicalState(qc);
     },
+  });
+}
+
+export function useSetDemoReferenceDate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (referenceDate: string | null) =>
+      fetchJson<DemoReferenceDateResponse>('/api/v1/demo/reference-date', {
+        method: 'PUT',
+        body: JSON.stringify({ reference_date: referenceDate }),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: carebookKeys.all }),
   });
 }
 
