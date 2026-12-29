@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from app.config import SettingsDep
 from app.db import DbDep, sanitize_fts5_query
+from app.ingest.summaries import normalize_plain_summary
 from app.models import (
     DocumentChunk,
     DocumentDetail,
@@ -25,7 +26,9 @@ def _row_to_summary(
     match_snippet: str | None = None,
     match_section: str | None = None,
 ) -> DocumentSummary:
-    summary = PlainSummary.model_validate(json.loads(str(row["plain_summary_json"])))
+    summary = normalize_plain_summary(
+        PlainSummary.model_validate(json.loads(str(row["plain_summary_json"])))
+    )
     return DocumentSummary(
         id=int(row["id"]),
         doc_number=int(row["doc_number"]),

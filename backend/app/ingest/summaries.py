@@ -1,13 +1,34 @@
+import re
+
 from app.ingest.parsers import ParsedDocument
 from app.models import LEAFLET_DISCLAIMER, PlainSummary
+
+
+def _clean_summary_line(text: str) -> str:
+    cleaned = re.sub(r"\b(\d+)\s*mmHg/(\d+)\s*mmHg(?:\s*mmHg)?\b", r"\1/\2 mmHg", text)
+    return re.sub(r"\bmmHg(?:\s+mmHg)+\b", "mmHg", cleaned)
+
+
+def normalize_plain_summary(summary: PlainSummary) -> PlainSummary:
+    return summary.model_copy(
+        update={
+            "lines": [_clean_summary_line(line) for line in summary.lines],
+            "takeaways": [_clean_summary_line(t) for t in summary.takeaways],
+        }
+    )
 
 
 def _obs_map(doc: ParsedDocument) -> dict[str, str]:
     values: dict[str, str] = {}
     for item in doc.observations:
         if item.context in {"outpatient", "screening", "inpatient_discharge"}:
-            suffix = f" {item.unit}" if item.unit else ""
-            values[item.metric_key] = f"{item.value_text}{suffix}".strip()
+            raw_val = item.value_text.strip()
+            if item.metric_key in {"bp_systolic", "bp_diastolic"}:
+                values[item.metric_key] = re.sub(r"\s*mmHg\b", "", raw_val).strip()
+            elif item.unit and not raw_val.lower().endswith(item.unit.lower()):
+                values[item.metric_key] = f"{raw_val} {item.unit}".strip()
+            else:
+                values[item.metric_key] = raw_val
     return values
 
 

@@ -48,10 +48,13 @@ def _doc_cite(conn: sqlite3.Connection, doc_id: int, quote: str) -> ProvenanceCi
 def _hist_cite(row: sqlite3.Row) -> ProvenanceCitation:
     notes = str(row["notes"] or "").strip()
     quote = f"{row['label']}" + (f" — {notes}" if notes else "")
+    rec_date = (
+        str(row["recorded_date"] or "") if "recorded_date" in row.keys() else ""  # noqa: SIM118
+    )
     return ProvenanceCitation(
         lane="my_history",
         history_item_id=int(row["id"]),
-        doc_date=str(row["updated_at"])[:10],
+        doc_date=rec_date or str(row["updated_at"])[:10],
         quote=quote,
     )
 
@@ -396,10 +399,15 @@ def evaluate_conflicts(
     for sym in active_symptoms:
         text = _item_text(sym)
 
+        is_unilateral_leg = any(k in text for k in ("one leg", "single leg", "unilateral")) and any(
+            k in text for k in ("swell", "swollen", "pain")
+        )
+        has_muscle_site = any(k in text for k in ("muscle", "calf", "calves", "thigh", "legs"))
+        has_muscle_ache = any(k in text for k in ("pain", "ache", "sore", "weakness", "cramp"))
         if any(
             k in text
             for k in ("muscle pain", "muscle ache", "muscle weakness", "myalgia", "sore muscle")
-        ):
+        ) or (has_muscle_site and has_muscle_ache and not is_unilateral_leg):
             add_item(
                 rule_code="HIST_STATIN_MUSCLE_SYMPTOM",
                 category="doc_vs_history",
@@ -499,7 +507,17 @@ def evaluate_conflicts(
                 ],
             )
 
-        if any(k in text for k in ("vision loss", "sudden loss of vision", "floater", "flash")):
+        if any(
+            k in text
+            for k in (
+                "vision loss",
+                "sudden loss of vision",
+                "lost my vision",
+                "lost vision",
+                "floater",
+                "flash",
+            )
+        ):
             add_item(
                 rule_code="HIST_SYMPTOM_VISION_RED_FLAG",
                 category="doc_vs_history",
@@ -548,7 +566,19 @@ def evaluate_conflicts(
 
         if any(
             k in text
-            for k in ("trouble breathing", "short of breath", "breathless", "chest pain", "fever")
+            for k in (
+                "trouble breathing",
+                "difficulty breathing",
+                "short of breath",
+                "shortness of breath",
+                "breathless",
+                "can't breathe",
+                "cannot breathe",
+                "chest pain",
+                "pain in my chest",
+                "confusion",
+                "fever",
+            )
         ):
             add_item(
                 rule_code="HIST_SYMPTOM_URGENT_CHEST_RETURN",
@@ -663,10 +693,27 @@ def evaluate_conflicts(
     if not has_upcoming_visit or days_until < 0:
         past_phrase = "yesterday" if days_until == -1 else f"{abs(days_until)} days ago"
         visit_title = "No upcoming visit scheduled"
-        visit_message = (
-            f"Your {visit_label} visit date passed ({past_phrase}). Record what happened "
-            "if you went, or add your next appointment in Visit Prep."
+        latest_appt = conn.execute(
+            "SELECT status, outcome_notes FROM appointments "
+            "ORDER BY appointment_date DESC, id DESC LIMIT 1"
+        ).fetchone()
+        already_recorded = bool(
+            latest_appt
+            and (
+                str(latest_appt["status"]) != "upcoming"
+                or str(latest_appt["outcome_notes"] or "").strip()
+            )
         )
+        if already_recorded:
+            visit_message = (
+                f"Your {visit_label} visit date passed ({past_phrase}), and no new appointment "
+                "is scheduled yet. Add your next appointment in Visit Prep whenever it is booked."
+            )
+        else:
+            visit_message = (
+                f"Your {visit_label} visit date passed ({past_phrase}). Record what happened "
+                "if you went, or add your next appointment in Visit Prep."
+            )
         visit_action = "Add your next appointment in Visit Prep once scheduled."
     else:
         countdown_phrase = (
@@ -740,11 +787,16 @@ def evaluate_conflicts(
         last_acr = date.fromisoformat(str(acr_row["observed_date"]))
         months_since = (reference_date - last_acr).days / 30.4375
         if months_since >= 10:
+            acr_title = (
+                "Annual kidney urine test (ACR) due for review"
+                if months_since >= 12
+                else "Annual kidney urine test (ACR) coming due"
+            )
             add_item(
                 rule_code="PREP_ANNUAL_URINE_ACR_DUE",
                 category="preventive",
                 severity="info",
-                title="Annual kidney urine test (ACR) coming due",
+                title=acr_title,
                 message=(
                     f"Your last Urine ACR kidney test was on {last_acr.isoformat()} "
                     f"(~{months_since:.1f} months ago, normal). Blood kidney tests were repeated "

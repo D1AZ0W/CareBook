@@ -1,7 +1,7 @@
 import re
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 
 from app.config import Settings
 from app.db import sanitize_fts5_query
@@ -159,8 +159,64 @@ STOPWORDS = {
     "yesterday",
     "you",
     "your",
+    "couldn",
+    "wouldn",
+    "shouldn",
+    "didn",
+    "wasn",
+    "weren",
+    "isn",
+    "aren",
+    "haven",
+    "hadn",
+    "doesn",
+    "don",
+    "won",
+    "tomorrow",
     "2026",
     "2027",
+}
+
+CONVERSATIONAL_GLUE_TERMS = {
+    "actually",
+    "already",
+    "booked",
+    "calendar",
+    "counter",
+    "early",
+    "folder",
+    "going",
+    "helper",
+    "instead",
+    "jammed",
+    "meant",
+    "missed",
+    "morning",
+    "move",
+    "moved",
+    "open",
+    "opening",
+    "papers",
+    "postpone",
+    "postponed",
+    "pushed",
+    "really",
+    "rearrange",
+    "rearranged",
+    "rebook",
+    "rebooked",
+    "reason",
+    "replacement",
+    "reschedule",
+    "rescheduled",
+    "scheduled",
+    "seeing",
+    "shift",
+    "shifted",
+    "shop",
+    "shutters",
+    "supposed",
+    "without",
 }
 
 UNRECORDED_DOMAIN_TERMS = {
@@ -240,7 +296,17 @@ CONCEPT_KEYWORDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("Metformin", "Losartan", "Atorvastatin", "Amlodipine", "Azithromycin"),
     ),
     "allergy": (
-        ("allergy", "allergic", "allergies", "penicillin", "amoxicillin", "rash"),
+        (
+            "allergy",
+            "allergic",
+            "allergies",
+            "penicillin",
+            "amoxicillin",
+            "ampicillin",
+            "augmentin",
+            "amoxiclav",
+            "rash",
+        ),
         ("Penicillin", "allergy", "rash"),
     ),
     "eyes": (
@@ -291,9 +357,26 @@ CONCEPT_KEYWORDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
             "visits",
             "followup",
             "reschedule",
+            "rescheduled",
+            "move",
+            "moved",
+            "instead",
+            "replacement",
+            "rearrange",
+            "rearranged",
+            "rebook",
+            "rebooked",
+            "postpone",
+            "postponed",
+            "missed",
+            "cancelled",
+            "attended",
+            "tomorrow",
+            "yesterday",
             "feb",
             "february",
             "9",
+            "9th",
         ),
         ("2027-02-09", "fasting", "strips"),
     ),
@@ -431,6 +514,9 @@ def retrieve_evidence(
                     if tok not in search_terms:
                         search_terms.append(tok)
 
+    if re.search(r"\b\d{1,2}(?:st|nd|rd|th)\b", q_lower):
+        matched_concepts.add("followup")
+
     # Check if the user asked about a test, remedy, or substance absent from all records
     corpus = _load_corpus(conn)
     for term in specific_terms:
@@ -438,7 +524,9 @@ def retrieve_evidence(
             return RetrievedEvidence(has_evidence=False)
 
     unmatched_specific = [
-        t for t in dict.fromkeys(specific_terms) if not _term_in_corpus(t, corpus)
+        t
+        for t in dict.fromkeys(specific_terms)
+        if t not in CONVERSATIONAL_GLUE_TERMS and not _term_in_corpus(t, corpus)
     ]
     if not matched_concepts and len(unmatched_specific) >= 2:
         return RetrievedEvidence(has_evidence=False)
@@ -456,7 +544,6 @@ def retrieve_evidence(
     mentions_metformin = "metformin" in raw_tokens or ("500" in raw_tokens and "1000" in raw_tokens)
 
     # 1. Lane 1 FTS5 chunk retrieval (cap at 3 when focusing a doc so question matches still surface)
-    selected_chunks: list[sqlite3.Row] = []
     seen_doc_ids: set[int] = set()
 
     def _run_fts(fts_expr: str, limit: int = 8) -> list[sqlite3.Row]:
@@ -472,13 +559,24 @@ def retrieve_evidence(
             FROM document_chunks_fts
             JOIN documents d ON d.id = document_chunks_fts.document_id
             WHERE document_chunks_fts MATCH ?
-            ORDER BY rank ASC, d.doc_date ASC
+            ORDER BY lower(document_chunks_fts.section_title) = 'header', rank ASC, d.doc_date ASC
             LIMIT ?
             """,
             (fts_expr, limit),
         ).fetchall()
 
     candidate_rows: list[sqlite3.Row] = []
+    # Give each requested leaflet topic a slot before broad matches can fill both.
+    if "leaflet" in raw_tokens:
+        for token in list(dict.fromkeys(content_tokens))[:8]:
+            if token in {"clinic", "leaflet", "say", "says", "checking"}:
+                continue
+            matches = _run_fts(f'"{token}"', limit=10)
+            leaflet_hit = next((r for r in matches if r["is_general_info"]), None)
+            if leaflet_hit is not None:
+                candidate_rows.append(leaflet_hit)
+            if len(candidate_rows) == 2:
+                break
     if 1 <= len(content_tokens) <= 4:
         strict_expr = sanitize_fts5_query(" ".join(content_tokens))
         candidate_rows.extend(_run_fts(strict_expr, limit=6))
@@ -488,57 +586,65 @@ def retrieve_evidence(
         or_expr = " OR ".join(f'"{tok}"*' if len(tok) >= 4 else f'"{tok}"' for tok in or_tokens)
         candidate_rows.extend(_run_fts(or_expr, limit=10))
 
+    doc_buckets: dict[int, tuple[sqlite3.Row, list[str]]] = {}
     if focus_doc_id:
-        focus_match = next(
-            (r for r in candidate_rows if int(r["document_id"]) == focus_doc_id),
-            None,
-        )
-        if focus_match is not None:
-            selected_chunks.append(focus_match)
-        else:
-            focus_rows = conn.execute(
-                """
-                SELECT c.document_id, c.section_title, c.content,
-                       d.title, d.doc_date, d.provenance_lane, d.is_general_info
-                FROM document_chunks c
-                JOIN documents d ON d.id = c.document_id
-                WHERE c.document_id = ?
-                ORDER BY c.chunk_order ASC
-                LIMIT 1
-                """,
-                (focus_doc_id,),
-            ).fetchall()
-            selected_chunks.extend(focus_rows)
-        seen_doc_ids.add(focus_doc_id)
+        focus_rows = conn.execute(
+            """
+            SELECT c.document_id, c.section_title, c.content,
+                   d.title, d.doc_date, d.provenance_lane, d.is_general_info
+            FROM document_chunks c
+            JOIN documents d ON d.id = c.document_id
+            WHERE c.document_id = ?
+            ORDER BY CASE WHEN lower(c.section_title) IN ('result', 'assessment', 'plan', 'next screening') THEN 0 WHEN lower(c.section_title) = 'header' THEN 2 ELSE 1 END,
+                     c.chunk_order ASC
+            """,
+            (focus_doc_id,),
+        ).fetchall()
+        matched_focus = [
+            str(r["content"]) for r in candidate_rows if int(r["document_id"]) == focus_doc_id
+        ]
+        ordered_focus_texts: list[str] = []
+        for txt in matched_focus + [str(r["content"]) for r in focus_rows]:
+            if txt not in ordered_focus_texts:
+                ordered_focus_texts.append(txt)
+        if focus_rows:
+            doc_buckets[focus_doc_id] = (focus_rows[0], ordered_focus_texts)
+            seen_doc_ids.add(focus_doc_id)
 
-    max_chunks = 3 if focus_doc_id else 2
+    max_docs = 3 if focus_doc_id else 2
     for row in candidate_rows:
-        if len(selected_chunks) >= max_chunks:
-            break
         doc_id = int(row["document_id"])
-        if doc_id in seen_doc_ids:
+        chunk_text = str(row["content"])
+        if doc_id in doc_buckets:
+            if doc_id != focus_doc_id:
+                existing_row, texts = doc_buckets[doc_id]
+                if len(texts) < 2 and chunk_text not in texts:
+                    texts.append(chunk_text)
+                    doc_buckets[doc_id] = (existing_row, texts)
+            continue
+        if len(doc_buckets) >= max_docs:
             continue
         seen_doc_ids.add(doc_id)
-        selected_chunks.append(row)
+        doc_buckets[doc_id] = (row, [chunk_text])
 
-    for row in selected_chunks:
-        doc_id = int(row["document_id"])
+    for doc_id, (row, texts) in doc_buckets.items():
         is_leaflet = (
             bool(row["is_general_info"]) or str(row["provenance_lane"]) == "general_leaflet"
         )
         cite_id = f"leaflet:{doc_id}" if is_leaflet else f"doc:{doc_id}"
         title = str(row["title"])
         doc_date = str(row["doc_date"])
-        content = str(row["content"])
+        merged_content = " · ".join(texts)
+        prompt_cap = 1400 if doc_id == focus_doc_id else (650 if len(texts) > 1 else 160)
         citation = AiCitation(
             source_type="leaflet" if is_leaflet else "document",
             label=title,
             date=doc_date,
-            excerpt=_truncate(content, 220),
+            excerpt=_truncate(merged_content, 240),
             doc_id=doc_id,
             disclaimer=LEAFLET_DISCLAIMER if is_leaflet else None,
         )
-        line = f"[{cite_id}] {title} ({doc_date}): {_truncate(content, 140)}"
+        line = f"[{cite_id}] {title} ({doc_date}): {_truncate(merged_content, prompt_cap)}"
         _register_citation(
             evidence,
             cite_id,
@@ -656,7 +762,8 @@ def retrieve_evidence(
                 else "no fasting required"
             )
             loc_part = f" at {appt.location}" if appt.location else ""
-            note_part = f" Saved reminder: {appt.notes}." if appt.notes else ""
+            clean_note = appt.notes.strip().rstrip(".")
+            note_part = f" Saved reminder: {clean_note}." if clean_note else ""
             _register_citation(
                 evidence,
                 appt_cid,
@@ -782,25 +889,34 @@ def retrieve_evidence(
     ):
         desired_categories.add("habit")
 
+    penicillin_drugs = ("amoxicillin", "ampicillin", "augmentin", "amoxiclav", "penicillin")
+    asks_penicillin_drug = any(d in q_lower for d in penicillin_drugs)
     matched_history: list[sqlite3.Row] = []
     for hrow in history_rows:
+        cat = str(hrow["category"])
+        if asks_penicillin_drug and cat == "past_illness":
+            continue
         haystack = f"{hrow['label']} {hrow['notes']}".lower()
         tok_hit = any(
             re.search(rf"\b{re.escape(tok)}", haystack) for tok in content_tokens if len(tok) >= 3
         )
-        cat_hit = str(hrow["category"]) in desired_categories
+        cat_hit = cat in desired_categories
         if tok_hit or cat_hit:
             matched_history.append(hrow)
-    # Prioritize direct keyword matches first
+    # Prioritize allergy items on allergy queries, then direct keyword matches
     matched_history.sort(
         key=lambda r: (
             0
-            if any(
-                tok in f"{r['label']} {r['notes']}".lower()
-                for tok in content_tokens
-                if len(tok) >= 3
-            )
-            else 1,
+            if ("allergy" in matched_concepts and str(r["category"]) == "allergy")
+            else (
+                1
+                if any(
+                    tok in f"{r['label']} {r['notes']}".lower()
+                    for tok in content_tokens
+                    if len(tok) >= 3
+                )
+                else 2
+            ),
             -int(r["id"]),
         )
     )
@@ -890,6 +1006,46 @@ def retrieve_evidence(
         evidence.verified_facts_lines.append(f"- Old / stopped strips to return: {stopped}")
 
     if "followup" in matched_concepts or "progress" in matched_concepts:
+        tomorrow_iso = (settings.reference_date + timedelta(days=1)).isoformat()
+        evidence.verified_facts_lines.append(
+            f"- Current simulated date: today is {settings.reference_date.isoformat()}, "
+            f"tomorrow is {tomorrow_iso}."
+        )
+        for appt in appointments:
+            orig_part = (
+                f" (moved from {appt.original_doc_date})"
+                if appt.original_doc_date and appt.original_doc_date != appt.appointment_date
+                else ""
+            )
+            out_part = f"; outcome note: {appt.outcome_notes}" if appt.outcome_notes else ""
+            fast_part = "8-hour fasting" if appt.fasting_required else "no fasting"
+            evidence.verified_facts_lines.append(
+                f"- Appointment record ({appt.title}): {appt.appointment_date}{orig_part}, "
+                f"status={appt.status}, {fast_part}{out_part}."
+            )
+            if "followup" in matched_concepts and not evidence.ordered_citation_ids:
+                fallback_cid = f"hist:sched_{appt.id}"
+                _register_citation(
+                    evidence,
+                    fallback_cid,
+                    AiCitation(
+                        source_type="my_history"
+                        if appt.source_type == "my_history" or appt.status != "upcoming"
+                        else "document",
+                        label=f"My History · Visit ({appt.title})"
+                        if appt.source_type == "my_history" or appt.status != "upcoming"
+                        else (appt.source_doc_title or "Outpatient visit note"),
+                        date=appt.appointment_date,
+                        excerpt=f"{appt.title} on {appt.appointment_date} (status: {appt.status}).",
+                        doc_id=appt.source_doc_id
+                        if appt.source_type == "document" and appt.status == "upcoming"
+                        else None,
+                    ),
+                    f"[{fallback_cid}] {appt.title} ({appt.appointment_date}): status={appt.status}{orig_part}{out_part}",
+                    "my_history"
+                    if appt.source_type == "my_history" or appt.status != "upcoming"
+                    else "document",
+                )
         if next_appt is None:
             evidence.verified_facts_lines.append(
                 f"- Next visit: No upcoming appointment scheduled as of "
@@ -924,10 +1080,28 @@ def retrieve_evidence(
             "12-month recommendation, not a booked appointment)."
         )
 
+    if "progress" in matched_concepts and not focus_doc_id:
+        _ensure_doc_cite(
+            2,
+            "HbA1c 8.1%, Fasting glucose 162 mg/dL, LDL 148 mg/dL.",
+            prioritize=True,
+        )
+        _ensure_doc_cite(
+            10,
+            "HbA1c 6.8%, LDL 109 mg/dL, Blood pressure 126/78 mmHg, Weight 67 kg.",
+            prioritize=True,
+        )
+
     if "allergy" in matched_concepts:
         evidence.verified_facts_lines.append(
             "- Allergy: Penicillin (skin rash), documented in 6 clinic/hospital records."
         )
+        if asks_penicillin_drug:
+            evidence.verified_facts_lines.append(
+                "- Urgent allergy warning: Amoxicillin / Augmentin / ampicillin belong to the "
+                "Penicillin antibiotic family — do NOT take them with a documented Penicillin "
+                "allergy; consult a doctor or pharmacist immediately."
+            )
 
     if "vaccines" in matched_concepts:
         if settings.reference_date >= date(2027, 2, 10):

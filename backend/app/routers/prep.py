@@ -252,14 +252,17 @@ def get_appointments(conn: DbDep) -> list[AppointmentOut]:
 @router.post("/appointments", status_code=status.HTTP_201_CREATED)
 def create_appointment(payload: AppointmentCreate, conn: DbDep) -> AppointmentOut:
     now = _utc_now()
+    previous_id = payload.carry_over_from_appointment_id
+    if previous_id is not None and not _fetch_appointment(conn, previous_id):
+        raise HTTPException(status_code=404, detail="Original appointment not found")
     with conn:
         cur = conn.execute(
             """
             INSERT INTO appointments (
                 title, appointment_date, location, notes, fasting_required,
                 source_type, source_doc_id, original_doc_date, is_primary,
-                status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'my_history', NULL, NULL, 0, 'upcoming', ?, ?)
+                status, created_at, updated_at, replaces_id
+            ) VALUES (?, ?, ?, ?, ?, 'my_history', NULL, NULL, 0, 'upcoming', ?, ?, ?)
             """,
             (
                 payload.title,
@@ -269,6 +272,7 @@ def create_appointment(payload: AppointmentCreate, conn: DbDep) -> AppointmentOu
                 1 if payload.fasting_required else 0,
                 now,
                 now,
+                previous_id,
             ),
         )
         new_id = int(cur.lastrowid)

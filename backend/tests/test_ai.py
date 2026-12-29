@@ -1091,3 +1091,268 @@ def test_round7_contextual_date_tomorrow_breakfast_clutter_and_blood_work_citati
     assert "9 feb 2027" in amb_low
     assert "9 mar 2027" in amb_low
     assert "which date do you mean" in amb_low
+
+
+def test_round8_reschedule_synonyms_incomplete_dates_and_without_food_tomorrow(client) -> None:
+    # Simulate 10 Feb 2027 with Feb 9 missed ("shop shutters jammed")
+    client.put("/api/v1/demo/reference-date", json={"reference_date": "2027-02-10"})
+    feb_id = client.get("/api/v1/prep").json()["appointments"][0]["id"]
+    client.patch(
+        f"/api/v1/prep/appointments/{feb_id}",
+        json={"status": "missed", "outcome_notes": "The shop shutters jammed."},
+    )
+
+    # Problem 3: Incomplete date + adverb variations never pull 2026-02-10
+    for q in (
+        "Was I actually seen by Dr Sample on the 9th?",
+        "Did I actually see Dr. Sample on the 9th?",
+        "Did I end up going on the 9th of February?",
+        "Yesterday the shutters jammed. Did I miss seeing the doctor?",
+    ):
+        r = client.post("/api/v1/ai/ask", json={"question": q})
+        assert r.status_code == 200
+        low = r.json()["answer"].lower()
+        assert "missed" in low
+        assert "9 feb 2027" in low
+        assert "shutters jammed" in low
+        assert "2026" not in low
+
+    # Problem 4A: Asking "which day did we move it to?" BEFORE booking a replacement
+    before_rebook = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "I couldn't go on the 9th. Which day did we move it to?"},
+    )
+    assert before_rebook.status_code == 200
+    assert before_rebook.json()["is_uncertain"] is False
+    assert "haven't booked a new replacement date yet" in before_rebook.json()["answer"].lower()
+
+    # Problem 4B: Replacement appointment booked on Feb 24 -> all conversational synonyms work
+    repl = client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Follow-up visit",
+            "appointment_date": "2027-02-24",
+            "location": "Sample Valley Clinic",
+            "fasting_required": True,
+        },
+    )
+    assert repl.status_code == 201
+    for q in (
+        "I couldn't go on the 9th. Which day did we move it to?",
+        "When am I going instead?",
+        "What's my replacement date?",
+        "When did they rearrange my appointment for?",
+    ):
+        moved = client.post("/api/v1/ai/ask", json={"question": q})
+        assert moved.status_code == 200
+        m_low = moved.json()["answer"].lower()
+        assert moved.json()["is_uncertain"] is False
+        assert "24 feb 2027" in m_low
+        assert "couldn't find information" not in m_low
+
+    # Problem 5: "without food tomorrow" and "fast tomorrow" explicitly answer Feb 11 vs Feb 24
+    for q in (
+        "If I open the shop tomorrow, is that the morning I'm meant to go without food?",
+        "Do I need to fast tomorrow?",
+        "Do I need to fast on 11 February?",
+    ):
+        food = client.post("/api/v1/ai/ask", json={"question": q})
+        assert food.status_code == 200
+        f_low = food.json()["answer"].lower()
+        assert "11 feb 2027" in f_low
+        assert "24 feb 2027" in f_low
+        assert "14 days away" in f_low
+
+    # Problem 4C & 3B: In-place reschedule of Doc 10 visit (2027-02-09 -> 2027-03-03)
+    client.post("/api/v1/demo/reset")
+    client.put("/api/v1/demo/reference-date", json={"reference_date": "2027-02-10"})
+    primary_id = client.get("/api/v1/prep").json()["appointments"][0]["id"]
+    client.patch(
+        f"/api/v1/prep/appointments/{primary_id}",
+        json={"appointment_date": "2027-03-03"},
+    )
+    in_place_moved = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "I couldn't go on the 9th. Which day did we move it to?"},
+    )
+    ip_data = in_place_moved.json()
+    assert "3 mar 2027" in ip_data["answer"].lower()
+    assert "9 feb 2027" in ip_data["answer"].lower()
+    assert ip_data["citations"][0]["source_type"] == "my_history"
+
+    in_place_seen = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Was I actually seen by Dr Sample on the 9th?"},
+    )
+    assert "moved to 3 mar 2027" in in_place_seen.json()["answer"].lower()
+    assert "can’t confirm attendance on 9 feb 2027" in in_place_seen.json()["answer"].lower()
+
+    mar_fast = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Do I need to fast tomorrow?"},
+    )
+    mf_low = mar_fast.json()["answer"].lower()
+    assert "tomorrow, 11 feb 2027" in mf_low
+    assert "3 mar 2027" in mf_low
+
+
+def test_helium_qa_catches_polarity_incomplete_meds_explain_guard_and_focus_chunks(
+    client, seeded_conn, test_settings, monkeypatch
+) -> None:
+    from app.ai.retrieval import retrieve_evidence
+
+    # 1. Focus doc 8 retrieves body chunks (not just Header) & Doc 4 merges walking + foot care
+    ev_focus = retrieve_evidence(
+        seeded_conn, test_settings, "Tell me about this document", focus_doc_id=8
+    )
+    joined_focus = "\n".join(ev_focus.personal_record_lines).lower()
+    assert "no signs of diabetic eye disease" in joined_focus
+
+    ev_leaflet = retrieve_evidence(
+        seeded_conn,
+        test_settings,
+        "What does the clinic leaflet say about walking and checking my feet?",
+    )
+    joined_leaflet = "\n".join(ev_leaflet.leaflet_lines).lower()
+    assert "30 minutes" in joined_leaflet
+    assert "feet" in joined_leaflet
+
+    # 2. Incomplete 2-medicine LLM answer on general strip question falls back to full breakdown
+    async def partial_meds_llm(*_args, schema_model, **_kwargs):
+        return schema_model(
+            answer="Bring your Metformin 1000 mg strips and Atorvastatin 20 mg strip.",
+            cited_ids=["doc:5"],
+        )
+
+    monkeypatch.setattr(services, "chat_json", partial_meds_llm)
+    meds_resp = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Which medicine strips should I take now?"},
+    )
+    assert meds_resp.status_code == 200
+    meds_low = meds_resp.json()["answer"].lower()
+    assert meds_resp.json()["used_fallback"] is True
+    assert "losartan 50 mg" in meds_low
+    assert "500 mg" in meds_low and "1000 mg" in meds_low
+    assert "amlodipine 5 mg" in meds_low
+
+    # 3. Document explainer rejects 3rd-person / clinical inversions (LDL / weight) cleanly
+    async def hallucinating_explain_llm(*_args, schema_model, **_kwargs):
+        return schema_model(
+            summary="Maya's LDL cholesterol is well controlled and her weight has slightly increased.",
+            key_points=["Her LDL is within target ranges."],
+            what_this_means_for_you="She should be mindful of her weight.",
+        )
+
+    monkeypatch.setattr(services, "chat_json", hallucinating_explain_llm)
+    exp10 = client.post("/api/v1/ai/explain-document/10", json={"regenerate": True})
+    assert exp10.status_code == 200
+    exp10_data = exp10.json()
+    assert exp10_data["used_fallback"] is True
+    assert "well controlled" not in exp10_data["summary"].lower()
+    assert "slightly increased" not in exp10_data["summary"].lower()
+
+    # 4. Polarity checks: "Did I miss...?" & "Can I have tea and breakfast tomorrow?" + no ".."
+    client.put("/api/v1/demo/reference-date", json={"reference_date": "2027-02-10"})
+    feb_id = client.get("/api/v1/prep").json()["appointments"][0]["id"]
+    client.patch(
+        f"/api/v1/prep/appointments/{feb_id}",
+        json={"status": "missed", "outcome_notes": "The shop shutters jammed."},
+    )
+    did_miss = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Yesterday the shutters jammed. Did I miss seeing the doctor?"},
+    ).json()
+    assert did_miss["answer"].startswith("Yes — you recorded that you missed")
+    was_seen = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Was I actually seen by Dr Sample on the 9th?"},
+    ).json()
+    assert was_seen["answer"].startswith("No — you recorded that you missed")
+
+    client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Follow-up visit",
+            "appointment_date": "2027-02-24",
+            "location": "Sample Valley Clinic",
+            "notes": "Bring all strips.",
+            "fasting_required": True,
+        },
+    )
+    eat_ok = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Can I have tea and breakfast tomorrow morning?"},
+    ).json()
+    assert "booked for tomorrow, 11 Feb 2027" in eat_ok["answer"]
+    assert "you can eat" not in eat_ok["answer"]
+    assert all(".." not in c["excerpt"] for c in eat_ok["citations"])
+
+    # Day before fasting visit (23 Feb 2027): "Can I have tea and breakfast tomorrow?" refers to the booked fast.
+    client.put("/api/v1/demo/reference-date", json={"reference_date": "2027-02-23"})
+    eat_no = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Can I have tea and breakfast tomorrow morning?"},
+    ).json()
+    assert "tomorrow, 24 Feb 2027" in eat_no["answer"]
+    assert "8-hour fasting" in eat_no["answer"]
+
+
+def test_live_dates_override_document_focus_and_earlier_bookings(client, monkeypatch):
+    async def unexpected_model(*args, **kwargs):
+        raise AssertionError("Schedule facts must be answered locally")
+
+    monkeypatch.setattr(services, "chat_json", unexpected_model)
+    client.put("/api/v1/demo/reference-date", json={"reference_date": "2027-02-10"})
+    original = client.get("/api/v1/prep").json()["appointments"][0]
+    client.patch(f"/api/v1/prep/appointments/{original['id']}", json={"status": "missed"})
+    for day, title, fast in [(10, "Eye review", False), (11, "Lab visit", True)]:
+        assert (
+            client.post(
+                "/api/v1/prep/appointments",
+                json={
+                    "title": title,
+                    "appointment_date": f"2027-02-{day}",
+                    "fasting_required": fast,
+                },
+            ).status_code
+            == 201
+        )
+    for doc in (None, 1, 10):
+        for question, expected in (
+            ("Was I actually seen by Dr Sample on the 9th?", "missed"),
+            ("Do I need to fast tomorrow?", "Lab visit"),
+            ("Do I need to fast today?", "No fasting is needed"),
+        ):
+            result = client.post(
+                "/api/v1/ai/ask", json={"question": question, "focus_doc_id": doc}
+            ).json()
+            assert expected in result["answer"]
+            assert result["citations"][0]["source_type"] == "my_history"
+
+    moved_question = {"question": "Which day did we move it to?"}
+    unlinked = client.post("/api/v1/ai/ask", json=moved_question).json()
+    assert "can’t confirm" in unlinked["answer"]
+    linked = client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Replacement visit",
+            "appointment_date": "2027-02-24",
+            "carry_over_from_appointment_id": original["id"],
+        },
+    )
+    assert linked.status_code == 201
+    moved = client.post("/api/v1/ai/ask", json=moved_question).json()
+    assert "24 Feb 2027" in moved["answer"]
+    assert "Eye review" not in moved["answer"]
+
+    # A later missed appointment must not hide the replacement for the 9th.
+    client.put("/api/v1/demo/reference-date", json={"reference_date": "2027-02-12"})
+    visits = client.get("/api/v1/prep/appointments").json()
+    eye = next(a for a in visits if a["title"] == "Eye review")
+    client.patch(f"/api/v1/prep/appointments/{eye['id']}", json={"status": "missed"})
+    moved = client.post(
+        "/api/v1/ai/ask", json={"question": "I missed the 9th. Which day did we move it to?"}
+    ).json()
+    assert "9 Feb 2027" in moved["answer"]
+    assert "24 Feb 2027" in moved["answer"]

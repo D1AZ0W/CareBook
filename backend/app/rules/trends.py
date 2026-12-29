@@ -120,8 +120,28 @@ def _compute_bp_trajectory(conn: sqlite3.Connection) -> MetricTrajectory:
             )
         )
 
-    inpatient_rows = _load_obs(conn, "bp_systolic", outpatient_only=False)
-    inpatient_notes = [_to_obs_out(r) for r in inpatient_rows]
+    inpatient_sys = _load_obs(conn, "bp_systolic", outpatient_only=False)
+    inpatient_dia = _load_obs(conn, "bp_diastolic", outpatient_only=False)
+    dia_inpatient_by_key = {
+        (str(r["observed_date"]), int(r["document_id"]), str(r["context"])): r
+        for r in inpatient_dia
+    }
+    inpatient_notes: list[ObservationOut] = []
+    for s_row in inpatient_sys:
+        obs_out = _to_obs_out(s_row)
+        d_row = dia_inpatient_by_key.get(
+            (str(s_row["observed_date"]), int(s_row["document_id"]), str(s_row["context"]))
+        )
+        if d_row is not None and "/" not in obs_out.value_text:
+            obs_out = obs_out.model_copy(
+                update={
+                    "metric_key": "bp",
+                    "metric_label": "Blood pressure",
+                    "value_text": f"{s_row['value_text']}/{d_row['value_text']}",
+                    "unit": "mmHg",
+                }
+            )
+        inpatient_notes.append(obs_out)
 
     if len(points) < 2:
         return MetricTrajectory(

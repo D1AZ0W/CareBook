@@ -193,3 +193,27 @@ def test_home_bp_watch_and_reference_date_shift(seeded_conn) -> None:
     bp_item = next(c for c in conflicts_low.items if c.rule_code == "HIST_BP_TREND_WATCH")
     assert "86/52" in bp_item.title
     assert "low" in bp_item.title.lower()
+
+    # Documented warning signs, home BP, recorded_date citation, inpatient BP diastolic, clean mmHg
+    _insert_history(
+        seeded_conn,
+        "symptom",
+        "Difficulty breathing and sudden loss of vision",
+        {},
+    )
+    _insert_history(
+        seeded_conn, "bp_reading", "Home BP 185/120", {"systolic": 185, "diastolic": 120}
+    )
+    urgent_conflicts = evaluate_conflicts(seeded_conn, date(2026, 12, 28), date(2027, 2, 9))
+    urgent_by_code = {c.rule_code: c for c in urgent_conflicts.items}
+    assert urgent_by_code["HIST_SYMPTOM_URGENT_CHEST_RETURN"].severity == "urgent"
+    assert urgent_by_code["HIST_SYMPTOM_VISION_RED_FLAG"].severity == "urgent"
+    assert urgent_by_code["HIST_BP_TREND_WATCH"].severity == "amber"
+    assert urgent_by_code["HIST_METFORMIN_500MG_DISCREPANCY"].citations[0].doc_date == "2026-12-28"
+
+    from app.rules.trends import compute_trends
+
+    bp_trend = next(
+        m for m in compute_trends(seeded_conn, date(2026, 12, 28)).metrics if m.metric_key == "bp"
+    )
+    assert [n.value_text for n in bp_trend.inpatient_notes] == ["118/74", "128/80"]

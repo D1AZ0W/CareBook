@@ -55,7 +55,10 @@ def seeded_conn(test_settings: Settings) -> Iterator:
 
 
 @pytest.fixture
-def client(test_settings: Settings) -> Iterator[TestClient]:
+def client(test_settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    # Lifespan calls get_settings directly, outside FastAPI's dependency overrides.
+    monkeypatch.setattr("app.main.get_settings", lambda: test_settings)
+
     def override_settings() -> Settings:
         return test_settings
 
