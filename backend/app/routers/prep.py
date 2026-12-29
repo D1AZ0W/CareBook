@@ -1,6 +1,6 @@
 import sqlite3
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
@@ -230,7 +230,12 @@ def update_question(
 def _fetch_appointment(conn: sqlite3.Connection, appointment_id: int) -> sqlite3.Row | None:
     return conn.execute(
         """
-        SELECT a.*, d.title AS doc_title, d.doc_date
+        SELECT a.*, d.title AS doc_title, d.doc_date,
+               (
+                   SELECT COUNT(*)
+                   FROM doctor_questions q
+                   WHERE q.appointment_id = a.id AND q.is_checked = 0
+               ) AS unanswered_question_count
         FROM appointments a
         LEFT JOIN documents d ON d.id = a.source_doc_id
         WHERE a.id = ?
@@ -288,6 +293,11 @@ def create_appointment(payload: AppointmentCreate, conn: DbDep) -> AppointmentOu
                 "WHERE appointment_id = ? AND is_checked = 0",
                 (new_id, now, payload.carry_over_from_appointment_id),
             )
+        conn.execute(
+            "UPDATE doctor_questions SET appointment_id = ?, updated_at = ? "
+            "WHERE appointment_id IS NULL AND is_checked = 0",
+            (new_id, now),
+        )
     return row_to_appointment(_fetch_appointment(conn, new_id))
 
 
@@ -354,7 +364,13 @@ def update_appointment(
 
 
 @router.delete("/appointments/{appointment_id}")
-def delete_appointment(appointment_id: int, conn: DbDep) -> dict[str, int]:
+def delete_appointment(
+    appointment_id: int,
+    conn: DbDep,
+    settings: RuntimeSettingsDep,
+    question_action: Annotated[Literal["keep", "return", "delete"], Query()] = "keep",
+    return_to_appointment_id: Annotated[int | None, Query(gt=0)] = None,
+) -> dict[str, int | None]:
     existing = _fetch_appointment(conn, appointment_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Appointment not found")
@@ -363,9 +379,68 @@ def delete_appointment(appointment_id: int, conn: DbDep) -> dict[str, int]:
             status_code=400,
             detail="Clinic-recorded visits cannot be deleted. You can reschedule them instead.",
         )
+
+    preserved_count = 0
+    target_id: int | None = None
+    now = _utc_now()
     with conn:
+        if question_action != "delete":
+            preserved_count = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM doctor_questions "
+                    "WHERE appointment_id = ? AND is_checked = 0",
+                    (appointment_id,),
+                ).fetchone()[0]
+            )
+            if question_action == "keep":
+                row = conn.execute(
+                    """
+                    SELECT id FROM appointments
+                    WHERE status = 'upcoming' AND appointment_date >= ? AND id != ?
+                    ORDER BY appointment_date ASC, is_primary DESC, id ASC
+                    LIMIT 1
+                    """,
+                    (settings.reference_date.isoformat(), appointment_id),
+                ).fetchone()
+                target_id = int(row["id"]) if row else None
+            else:
+                if (
+                    return_to_appointment_id is not None
+                    and return_to_appointment_id != appointment_id
+                ):
+                    valid_row = conn.execute(
+                        "SELECT id FROM appointments WHERE id = ?",
+                        (return_to_appointment_id,),
+                    ).fetchone()
+                    if valid_row:
+                        target_id = int(valid_row["id"])
+                if target_id is None:
+                    primary_row = conn.execute(
+                        "SELECT id FROM appointments "
+                        "WHERE source_type = 'document' AND id != ? ORDER BY id ASC LIMIT 1",
+                        (appointment_id,),
+                    ).fetchone()
+                    if primary_row:
+                        target_id = int(primary_row["id"])
+                    else:
+                        recent_row = conn.execute(
+                            "SELECT id FROM appointments WHERE id != ? "
+                            "ORDER BY appointment_date DESC, id DESC LIMIT 1",
+                            (appointment_id,),
+                        ).fetchone()
+                        target_id = int(recent_row["id"]) if recent_row else None
+            if preserved_count > 0:
+                conn.execute(
+                    "UPDATE doctor_questions SET appointment_id = ?, updated_at = ? "
+                    "WHERE appointment_id = ? AND is_checked = 0",
+                    (target_id, now, appointment_id),
+                )
         conn.execute("DELETE FROM appointments WHERE id = ?", (appointment_id,))
-    return {"deleted_id": appointment_id}
+    return {
+        "deleted_id": appointment_id,
+        "preserved_questions": preserved_count,
+        "target_appointment_id": target_id,
+    }
 
 
 @router.delete("/questions/{question_id}")

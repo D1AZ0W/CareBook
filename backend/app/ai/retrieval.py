@@ -399,16 +399,31 @@ def retrieve_evidence(
     *,
     focus_doc_id: int | None = None,
 ) -> RetrievedEvidence:
-    raw_tokens = re.findall(r"[a-z0-9]+", question.lower())
-    content_tokens = [tok for tok in raw_tokens if len(tok) >= 2 and tok not in STOPWORDS]
+    q_lower = question.lower()
+    raw_tokens = re.findall(r"[a-z0-9]+", q_lower)
+    asks_blood_lab = (
+        bool(re.search(r"\bblood\s+(?:work|test|tests|draw|panel|lab|labs)\b", q_lower))
+        and "pressure" not in raw_tokens
+        and "bp" not in raw_tokens
+    )
+    content_tokens = [
+        tok
+        for tok in raw_tokens
+        if len(tok) >= 2 and tok not in STOPWORDS and not (asks_blood_lab and tok == "blood")
+    ]
     specific_terms = [tok for tok in content_tokens if len(tok) >= 4 and not tok.isdigit()]
 
     # Detect matched clinical concepts
     matched_concepts: set[str] = set()
     search_terms: list[str] = list(dict.fromkeys(content_tokens))
+    if asks_blood_lab:
+        matched_concepts.add("followup")
+        for tok in ("fasting", "lab"):
+            if tok not in search_terms:
+                search_terms.append(tok)
     for concept, (triggers, expansions) in CONCEPT_KEYWORDS.items():
         if any(t in raw_tokens for t in triggers) or (
-            concept == "bp" and "blood pressure" in question.lower()
+            concept == "bp" and "blood pressure" in q_lower
         ):
             matched_concepts.add(concept)
             for exp in expansions:

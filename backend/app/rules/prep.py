@@ -29,6 +29,11 @@ def row_to_appointment(row: sqlite3.Row) -> AppointmentOut:
         original_doc_date=row["original_doc_date"],
         is_primary=bool(row["is_primary"]),
         status=str(row["status"]),
+        unanswered_question_count=(
+            int(row["unanswered_question_count"] or 0)
+            if "unanswered_question_count" in row.keys()  # noqa: SIM118
+            else 0
+        ),
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
     )
@@ -37,7 +42,12 @@ def row_to_appointment(row: sqlite3.Row) -> AppointmentOut:
 def list_appointments(conn: sqlite3.Connection) -> list[AppointmentOut]:
     rows = conn.execute(
         """
-        SELECT a.*, d.title AS doc_title, d.doc_date
+        SELECT a.*, d.title AS doc_title, d.doc_date,
+               (
+                   SELECT COUNT(*)
+                   FROM doctor_questions q
+                   WHERE q.appointment_id = a.id AND q.is_checked = 0
+               ) AS unanswered_question_count
         FROM appointments a
         LEFT JOIN documents d ON d.id = a.source_doc_id
         ORDER BY CASE WHEN a.status = 'upcoming' THEN 0 ELSE 1 END,
@@ -155,7 +165,15 @@ def build_prep_summary(
             (selected_appt.id,),
         ).fetchall()
     else:
-        question_rows = []
+        question_rows = conn.execute(
+            """
+            SELECT q.*, d.title AS doc_title, d.doc_date
+            FROM doctor_questions q
+            LEFT JOIN documents d ON d.id = q.source_doc_id
+            WHERE q.appointment_id IS NULL
+            ORDER BY q.is_checked ASC, q.id ASC
+            """
+        ).fetchall()
     questions = [
         DoctorQuestionOut(
             id=int(r["id"]),

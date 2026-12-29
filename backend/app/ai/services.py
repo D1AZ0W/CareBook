@@ -1,7 +1,7 @@
 import json
 import re
 import sqlite3
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 from fastapi import HTTPException
@@ -239,6 +239,11 @@ def verify_daughter_draft(
     return True
 
 
+def _clean_punctuation(text: str) -> str:
+    cleaned = re.sub(r"([.?!])([”\"'])\.", r"\1\2", text)
+    return re.sub(r"(?<!\.)\.\.(?!\.)", ".", cleaned)
+
+
 def _strip_cite_prefix(line: str) -> str:
     cleaned = re.sub(r"^\[[^\]]+\]\s*", "", line)
     return re.sub(r"^(?:Alert\s*\[[^\]]+\]|Active alert\s*\[[^\]]+\]|Safety note):\s*", "", cleaned)
@@ -307,7 +312,7 @@ def _build_ask_fallback(
         paragraphs.append(
             "You can add this question straight to your visit list for Dr. A. Sample."
         )
-    return "\n\n".join(paragraphs)
+    return _clean_punctuation("\n\n".join(paragraphs))
 
 
 def _persist_message(
@@ -527,8 +532,11 @@ _OTHER_CLINICAL_TERMS = {
 
 _ATTENDANCE_RE = re.compile(
     r"\b(?:"
-    r"did\s+i\s+(?:make\s+it|go|attend|miss|cancel)|"
+    r"did\s+i\s+(?:make\s+it|go|attend|miss|cancel|see\s+(?:dr|doctor|sample|the\s+doctor))|"
     r"made\s+it\s+to\s+the\s+clinic|"
+    r"was\s+i\s+(?:actually\s+)?seen\b|"
+    r"were\s+we\s+(?:actually\s+)?seen\b|"
+    r"did\s+(?:dr\.?\s*(?:a\.?\s*)?sample|the\s+doctor|doctor)\s+see\s+me\b|"
     r"attend(?:ed)?\s+my\s+(?:last|previous|february|feb\s*9)?\s*(?:appointment|visit)|"
     r"missed\s+my\s+(?:appointment|visit)|"
     r"(?:need|have)\s+to\s+book\s+again|"
@@ -536,6 +544,101 @@ _ATTENDANCE_RE = re.compile(
     r"need\s+another\s+appointment"
     r")\b"
 )
+_MONTH_MAP = {
+    "jan": 1,
+    "january": 1,
+    "feb": 2,
+    "february": 2,
+    "mar": 3,
+    "march": 3,
+    "apr": 4,
+    "april": 4,
+    "may": 5,
+    "jun": 6,
+    "june": 6,
+    "jul": 7,
+    "july": 7,
+    "aug": 8,
+    "august": 8,
+    "sep": 9,
+    "sept": 9,
+    "september": 9,
+    "oct": 10,
+    "october": 10,
+    "nov": 11,
+    "november": 11,
+    "dec": 12,
+    "december": 12,
+}
+_MONTH_PATTERN = "|".join(_MONTH_MAP)
+_ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+_DMY_DATE_RE = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+({_MONTH_PATTERN})(?:\s+(\d{{4}}))?\b")
+_MDY_DATE_RE = re.compile(
+    rf"\b({_MONTH_PATTERN})\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s+(\d{{4}}))?\b"
+)
+_ORDINAL_DAY_RE = re.compile(
+    r"\b(?:on\s+(?:the\s+)?|the\s+)(\d{1,2})(?:st|nd|rd|th)\b|\bon\s+the\s+(\d{1,2})\b"
+)
+
+
+def _resolve_date_mentioned_appointment(
+    appointments: list,
+    reference_date: date,
+    question: str,
+) -> tuple[object | None, list, bool]:
+    """Return (matched_appt, all_matches, had_date_phrase)."""
+    q_lower = question.lower()
+    if "yesterday" in q_lower:
+        target_iso = (reference_date - timedelta(days=1)).isoformat()
+        hits = [a for a in appointments if a.appointment_date == target_iso]
+        return (hits[0], hits, True) if len(hits) == 1 else (None, hits, True)
+    if "today" in q_lower:
+        target_iso = reference_date.isoformat()
+        hits = [a for a in appointments if a.appointment_date == target_iso]
+        return (hits[0], hits, True) if len(hits) == 1 else (None, hits, True)
+
+    if iso_match := _ISO_DATE_RE.search(q_lower):
+        target_iso = iso_match.group(1)
+        hits = [a for a in appointments if a.appointment_date == target_iso]
+        return (hits[0], hits, True) if len(hits) == 1 else (None, hits, True)
+
+    month_day: tuple[int, int, int | None] | None = None
+    if dmy := _DMY_DATE_RE.search(q_lower):
+        month_day = (
+            int(dmy.group(1)),
+            _MONTH_MAP[dmy.group(2)],
+            int(dmy.group(3)) if dmy.group(3) else None,
+        )
+    elif mdy := _MDY_DATE_RE.search(q_lower):
+        month_day = (
+            int(mdy.group(2)),
+            _MONTH_MAP[mdy.group(1)],
+            int(mdy.group(3)) if mdy.group(3) else None,
+        )
+    if month_day is not None:
+        day_num, month_num, year_num = month_day
+        hits = []
+        for a in appointments:
+            dt = date.fromisoformat(a.appointment_date)
+            if (
+                dt.day == day_num
+                and dt.month == month_num
+                and (year_num is None or dt.year == year_num)
+            ):
+                hits.append(a)
+        return (hits[0], hits, True) if len(hits) == 1 else (None, hits, True)
+
+    if ord_match := _ORDINAL_DAY_RE.search(q_lower):
+        day_num = int(ord_match.group(1) or ord_match.group(2))
+        if 1 <= day_num <= 31:
+            hits = [
+                a for a in appointments if date.fromisoformat(a.appointment_date).day == day_num
+            ]
+            return (hits[0], hits, True) if len(hits) == 1 else (None, hits, True)
+
+    return None, [], False
+
+
 _NATURAL_FASTING_RE = re.compile(
     r"\b(?:"
     r"fast(?:ing)?|"
@@ -546,8 +649,8 @@ _NATURAL_FASTING_RE = re.compile(
     r"(?:can|may|should)\s+i\s+(?:eat|have)\s+(?:breakfast|food|a\s+meal|anything)|"
     r"avoid\s+eating|"
     r"(?:not|don'?t)\s+eat(?:ing)?\s+before|"
-    r"clinic\s+say\s+about\s+(?:breakfast|eating|food)|"
-    r"about\s+breakfast\b|"
+    r"clinic\s+(?:say|said|tell|told)\s+about\s+(?:my\s+)?(?:breakfast|eating|food)|"
+    r"breakfast|"
     r"blood\s+test\s+(?:tomorrow|today|coming\s+up|scheduled|next)|"
     r"(?:is|when\s+is)\s+my\s+(?:next\s+)?blood\s+test"
     r")\b"
@@ -579,20 +682,68 @@ def _match_attendance_question_reply(
 
     appointments = list_appointments(conn)
     ref_iso = settings.reference_date.isoformat()
-    past = sorted(
-        [a for a in appointments if a.appointment_date <= ref_iso or a.status != "upcoming"],
-        key=lambda a: (a.appointment_date, a.id),
-        reverse=True,
+    status_label_map = {
+        "missed": "Missed",
+        "cancelled": "Cancelled",
+        "completed": "Attended",
+        "upcoming": "Unrecorded",
+    }
+    matched_appt, date_matches, had_date_phrase = _resolve_date_mentioned_appointment(
+        appointments, settings.reference_date, question
     )
-    if not past:
+    if len(date_matches) >= 2:
+        options = "; ".join(
+            f"{a.title} on {date.fromisoformat(a.appointment_date).day} "
+            f"{date.fromisoformat(a.appointment_date).strftime('%b %Y')} "
+            f"({status_label_map.get(a.status, a.status)})"
+            for a in date_matches
+        )
+        cites = [
+            AiCitation(
+                source_type="my_history",
+                label=f"My History · Visit outcome ({a.title})",
+                date=a.appointment_date,
+                excerpt=(
+                    f"Status: {status_label_map.get(a.status, a.status)}."
+                    + (f" {a.outcome_notes}" if a.outcome_notes else "")
+                ),
+            )
+            for a in date_matches
+        ]
+        return (
+            _clean_punctuation(
+                f"I see more than one appointment matching that date: {options}. "
+                "Which date do you mean?"
+            ),
+            cites,
+        )
+
+    if matched_appt is not None:
+        last_past = matched_appt
+    elif had_date_phrase:
         return (
             (
-                "I don't see any past appointment recorded yet. You can view or add appointments "
-                "in Visit Prep."
+                "I don't see an appointment recorded on that date in Visit Prep. "
+                "You can check your past and upcoming visits in Visit Prep."
             ),
             [],
         )
-    last_past = past[0]
+    else:
+        past = sorted(
+            [a for a in appointments if a.appointment_date <= ref_iso or a.status != "upcoming"],
+            key=lambda a: (a.appointment_date, a.id),
+            reverse=True,
+        )
+        if not past:
+            return (
+                (
+                    "I don't see any past appointment recorded yet. You can view or add "
+                    "appointments in Visit Prep."
+                ),
+                [],
+            )
+        last_past = past[0]
+
     next_appt, _, _ = get_next_appointment(
         conn, settings.reference_date, settings.followup_date, appointments=appointments
     )
@@ -602,42 +753,42 @@ def _match_attendance_question_reply(
     past_ago = (
         "today"
         if days_ago == 0
-        else ("yesterday" if days_ago == 1 else f"{abs(days_ago)} days ago")
+        else (
+            "yesterday"
+            if days_ago == 1
+            else (f"in {abs(days_ago)} days" if days_ago < 0 else f"{days_ago} days ago")
+        )
     )
     note_part = (
         f" Your saved note says: “{last_past.outcome_notes}”." if last_past.outcome_notes else ""
     )
-    if next_appt is not None:
+    if next_appt is not None and next_appt.id != last_past.id:
         next_dt = date.fromisoformat(next_appt.appointment_date)
         next_label = f"{next_dt.day} {next_dt.strftime('%b %Y')}"
         followup_part = f" You have {next_appt.title} booked for {next_label}."
-    else:
+    elif next_appt is None:
         followup_part = (
             " You do not have a replacement appointment booked yet — you can reschedule in "
             "Visit Prep and keep your unanswered questions."
             if last_past.status in {"missed", "cancelled"}
             else ""
         )
+    else:
+        followup_part = ""
 
-    status_label_map = {
-        "missed": "Missed",
-        "cancelled": "Cancelled",
-        "completed": "Attended",
-        "upcoming": "Unrecorded",
-    }
     if last_past.status == "missed":
         answer = (
-            f"You recorded that you missed your {last_past.title} on {past_label} "
+            f"No — you recorded that you missed your {last_past.title} on {past_label} "
             f"({past_ago}).{note_part}{followup_part}"
         )
     elif last_past.status == "cancelled":
         answer = (
-            f"You recorded that your {last_past.title} on {past_label} ({past_ago}) was "
+            f"No — you recorded that your {last_past.title} on {past_label} ({past_ago}) was "
             f"cancelled.{note_part}{followup_part}"
         )
     elif last_past.status == "completed":
         answer = (
-            f"You recorded that you attended your {last_past.title} on {past_label} "
+            f"Yes — you recorded that you attended your {last_past.title} on {past_label} "
             f"({past_ago}).{note_part}{followup_part}"
         )
     else:
@@ -658,7 +809,11 @@ def _match_attendance_question_reply(
             excerpt=excerpt_base,
         )
     ]
-    if next_appt is not None and next_appt.source_type == "my_history":
+    if (
+        next_appt is not None
+        and next_appt.source_type == "my_history"
+        and next_appt.id != last_past.id
+    ):
         citations.append(
             AiCitation(
                 source_type="my_history",
@@ -667,7 +822,7 @@ def _match_attendance_question_reply(
                 excerpt=f"{next_appt.title} on {next_appt.appointment_date}.",
             )
         )
-    return answer, citations
+    return _clean_punctuation(answer), citations
 
 
 def _match_schedule_question_reply(
@@ -705,10 +860,17 @@ def _match_schedule_question_reply(
         "dose",
         "doses",
     }
-    if tokens & med_terms:
+    if tokens & (med_terms | {"leaflet", "diet"}):
         return None
     if not (is_pure_schedule or is_fasting_q or is_booking_q):
         return None
+
+    asked_offset: int | None = 1 if "tomorrow" in tokens else (0 if "today" in tokens else None)
+    asked_word = "tomorrow" if asked_offset == 1 else ("today" if asked_offset == 0 else None)
+    asked_label = ""
+    if asked_offset is not None:
+        asked_dt = settings.reference_date + timedelta(days=asked_offset)
+        asked_label = f"{asked_dt.day} {asked_dt.strftime('%b %Y')}"
 
     appointments = list_appointments(conn)
     ref_iso = settings.reference_date.isoformat()
@@ -763,7 +925,14 @@ def _match_schedule_question_reply(
         past_label = f"{last_dt.day} {last_dt.strftime('%b %Y')}"
         days_ago = (settings.reference_date - last_dt).days
         past_ago = "yesterday" if days_ago == 1 else f"{abs(days_ago)} days ago"
+        asked_prefix = (
+            f"No — I don't see a fasting test or appointment booked for {asked_word}, "
+            f"{asked_label}. "
+            if asked_offset is not None
+            else ""
+        )
         answer = (
+            f"{asked_prefix}"
             f"As of {ref_label}, you do not have an upcoming appointment scheduled. "
             f"Your previous visit ({last.title} on {past_label}) passed {past_ago}, "
             "so those earlier fasting instructions no longer apply. "
@@ -814,11 +983,28 @@ def _match_schedule_question_reply(
     reminder_excerpt = f" Saved reminder: {target_appt.notes}." if target_appt.notes else ""
 
     if target_appt.source_type == "my_history":
-        answer = (
-            f"Your next appointment is {target_appt.title} on {visit_label} "
-            f"({target_appt.appointment_date}, {countdown}){loc_text}. "
-            f"{fasting_sentence}{reminder_sentence}"
-        )
+        if asked_offset is not None and days != asked_offset:
+            visit_intro = (
+                f"No — I don't see a fasting test or appointment booked for {asked_word}, "
+                f"{asked_label}. Your recorded "
+                f"{'fasting appointment' if target_appt.fasting_required else 'next appointment'} "
+                f"is {target_appt.title} on {visit_label} "
+                f"({target_appt.appointment_date}, {countdown}){loc_text}. "
+                f"{fasting_sentence}{reminder_sentence}"
+            )
+        elif asked_offset is not None and days == asked_offset:
+            day_answer = "Yes — " if target_appt.fasting_required else "No — "
+            visit_intro = (
+                f"{day_answer}your {target_appt.title} is {asked_word}, {asked_label}"
+                f"{loc_text}. {fasting_sentence}{reminder_sentence}"
+            )
+        else:
+            visit_intro = (
+                f"Your next appointment is {target_appt.title} on {visit_label} "
+                f"({target_appt.appointment_date}, {countdown}){loc_text}. "
+                f"{fasting_sentence}{reminder_sentence}"
+            )
+        answer = visit_intro
         citations = [
             AiCitation(
                 source_type="my_history",
@@ -847,7 +1033,7 @@ def _match_schedule_question_reply(
                     doc_id=8,
                 )
             )
-        return answer, citations
+        return _clean_punctuation(answer), citations
 
     rescheduled_note = ""
     citations = []
@@ -881,12 +1067,28 @@ def _match_schedule_question_reply(
                 excerpt=(f"Rescheduled to {target_appt.appointment_date} — {fasting_excerpt}."),
             )
         )
-    answer = (
-        f"Your next appointment is {target_appt.title} on {visit_label} "
-        f"({effective_date.isoformat()}, {countdown}){loc_text}. "
-        f"{fasting_sentence}{rescheduled_note}"
-    )
-    return answer, citations
+    if asked_offset is not None and days != asked_offset:
+        answer = (
+            f"No — I don't see a fasting test or appointment booked for {asked_word}, "
+            f"{asked_label}. Your recorded "
+            f"{'fasting appointment' if target_appt.fasting_required else 'next appointment'} "
+            f"is {target_appt.title} on {visit_label} "
+            f"({effective_date.isoformat()}, {countdown}){loc_text}. "
+            f"{fasting_sentence}{rescheduled_note}"
+        )
+    elif asked_offset is not None and days == asked_offset:
+        day_answer = "Yes — " if target_appt.fasting_required else "No — "
+        answer = (
+            f"{day_answer}your {target_appt.title} is {asked_word}, {asked_label}"
+            f"{loc_text}. {fasting_sentence}{rescheduled_note}"
+        )
+    else:
+        answer = (
+            f"Your next appointment is {target_appt.title} on {visit_label} "
+            f"({effective_date.isoformat()}, {countdown}){loc_text}. "
+            f"{fasting_sentence}{rescheduled_note}"
+        )
+    return _clean_punctuation(answer), citations
 
 
 def _match_post_visit_confirmation_reply(
@@ -927,7 +1129,7 @@ def _match_post_visit_confirmation_reply(
         out_lower = appt.outcome_notes.lower()
         if out_lower and any(k in out_lower for k in keywords):
             return (
-                (
+                _clean_punctuation(
                     f"Your saved outcome note for {appt.title} ({appt.appointment_date}) says: "
                     f"“{appt.outcome_notes}”"
                 ),
@@ -1250,7 +1452,27 @@ async def ask_carebook(
             else:
                 raise OllamaFormatError("Unhelpful stub answer.")
         else:
-            citations = _resolve_citations(llm.cited_ids, evidence)
+            no_spec_phrases = (
+                "no specific",
+                "not specified",
+                "does not specify",
+                "doesn't specify",
+                "not mention",
+                "no mention",
+                "no record",
+            )
+            if not llm.cited_ids and any(p in answer.lower() for p in no_spec_phrases):
+                raw_fallback = _resolve_citations([], evidence)
+                citations = [
+                    c
+                    for c in raw_fallback
+                    if any(
+                        kw in f"{c.label} {c.excerpt}".lower()
+                        for kw in ("fasting", "blood test", "lab", "laboratory", "visit")
+                    )
+                ]
+            else:
+                citations = _resolve_citations(llm.cited_ids, evidence)
         if not suggested_question and llm.suggested_doctor_question:
             suggested_question = llm.suggested_doctor_question.strip() or None
 
@@ -1271,7 +1493,7 @@ async def ask_carebook(
                 or "not found" in answer.lower()
                 or not (set(re.findall(r"[a-z0-9]{4,}", answer.lower())) & out_words)
             ):
-                answer = (
+                answer = _clean_punctuation(
                     f"Your saved note for {out_cite.label.replace('My History · Visit outcome (', '').rstrip(')')} "
                     f"({out_cite.date}) says: “{out_cite.excerpt}”"
                 )

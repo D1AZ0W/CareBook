@@ -984,3 +984,110 @@ def test_p0_attendance_states_breakfast_hallucination_eye_calendar_and_concise_a
     assert "kidney" not in cal_lower
     assert "green folder" not in cal_lower
     assert cal_data["citations"][0]["source_type"] == "my_history"
+
+
+def test_round7_contextual_date_tomorrow_breakfast_clutter_and_blood_work_citations(
+    client, monkeypatch
+) -> None:
+    # P2 #5: Short clinic breakfast wording stays concise (no vaccine/tea-shop clutter, no ..)
+    bf_short = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "What had the clinic said about breakfast?"},
+    )
+    assert bf_short.status_code == 200
+    bf_text = bf_short.json()["answer"]
+    bf_low = bf_text.lower()
+    assert "8-hour fasting" in bf_low
+    assert "pneumonia" not in bf_low
+    assert "flu" not in bf_low
+    assert "tea shop" not in bf_low
+    assert ".." not in bf_text
+    assert ".”." not in bf_text
+
+    # P2 #4: Blood work morning timing with empty LLM citations excludes Doc 03 & Losartan
+    async def no_time_llm(*_args, schema_model, **_kwargs):
+        return schema_model(
+            answer="Your records do not specify an exact early-morning time for your blood work.",
+            cited_ids=[],
+        )
+
+    monkeypatch.setattr(services, "chat_json", no_time_llm)
+    bw = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Do my papers say I have blood work first thing in the morning?"},
+    )
+    assert bw.status_code == 200
+    bw_cites = bw.json()["citations"]
+    assert all("losartan" not in c["label"].lower() for c in bw_cites)
+    assert all(c["doc_id"] != 3 for c in bw_cites)
+
+    # Advance to 10 Feb 2027 with Feb 9 marked missed (note ending with period)
+    client.put("/api/v1/demo/reference-date", json={"reference_date": "2027-02-10"})
+    feb_id = client.get("/api/v1/prep").json()["appointments"][0]["id"]
+    client.patch(
+        f"/api/v1/prep/appointments/{feb_id}",
+        json={
+            "status": "missed",
+            "outcome_notes": "My helper was ill and I had to cover the counter.",
+        },
+    )
+
+    # P0 #1: Contextual ordinal ("the 9th") & full date ("9 February 2027") honor missed status
+    for q in (
+        "Was I actually seen by Dr Sample on the 9th?",
+        "Was I actually seen by Dr Sample on 9 February 2027?",
+    ):
+        resp = client.post("/api/v1/ai/ask", json={"question": q})
+        assert resp.status_code == 200
+        ans = resp.json()["answer"]
+        low = ans.lower()
+        assert "missed" in low
+        assert "9 feb 2027" in low
+        assert "confirms you were seen" not in low
+        assert "2026-02-10" not in ans
+        assert ".”." not in ans
+        assert ".." not in ans
+        assert all(c["source_type"] == "my_history" for c in resp.json()["citations"])
+        assert all("2026-02-10" not in c["date"] for c in resp.json()["citations"])
+
+    # P1 #3: With Feb 22 fasting visit booked on Feb 10, "tomorrow" must explicitly say 11 Feb 2027
+    repl = client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Follow-up visit",
+            "appointment_date": "2027-02-22",
+            "location": "Sample Valley Clinic",
+            "fasting_required": True,
+        },
+    )
+    assert repl.status_code == 201
+    tmrw = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Is there still a reason to go without breakfast tomorrow?"},
+    )
+    assert tmrw.status_code == 200
+    t_low = tmrw.json()["answer"].lower()
+    assert "tomorrow, 11 feb 2027" in t_low
+    assert "22 feb 2027" in t_low
+    assert "12 days away" in t_low
+    assert ".." not in tmrw.json()["answer"]
+
+    # Ambiguous ordinal day matching 2 appointments asks Maya which date she meant
+    client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Second check",
+            "appointment_date": "2027-03-09",
+            "fasting_required": False,
+        },
+    )
+    amb = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Was I actually seen by Dr Sample on the 9th?"},
+    )
+    assert amb.status_code == 200
+    amb_low = amb.json()["answer"].lower()
+    assert "more than one appointment" in amb_low
+    assert "9 feb 2027" in amb_low
+    assert "9 mar 2027" in amb_low
+    assert "which date do you mean" in amb_low

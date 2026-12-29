@@ -512,3 +512,72 @@ def test_missed_appointment_reschedule_carries_over_unanswered_questions(client)
     assert carried == unanswered_before
     old_prep = client.get(f"/api/v1/prep?appointment_id={feb_id}").json()
     assert old_prep["questions"] == []
+
+
+def test_delete_replacement_appointment_question_actions(client) -> None:
+    prep = client.get("/api/v1/prep").json()
+    feb_id = prep["appointments"][0]["id"]
+    unanswered = [q["question_text"] for q in prep["questions"] if not q["is_checked"]]
+    assert len(unanswered) == 2
+
+    # Advance past Feb 9 and mark it missed
+    client.put("/api/v1/demo/reference-date", json={"reference_date": "2027-02-10"})
+    client.patch(f"/api/v1/prep/appointments/{feb_id}", json={"status": "missed"})
+
+    # 1. Carry questions to Feb 22, then delete with question_action=return -> back on Feb 9
+    repl1 = client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Replacement 1",
+            "appointment_date": "2027-02-22",
+            "fasting_required": True,
+            "carry_over_from_appointment_id": feb_id,
+        },
+    ).json()
+    assert repl1["unanswered_question_count"] == 2
+    del1 = client.delete(
+        f"/api/v1/prep/appointments/{repl1['id']}?question_action=return&return_to_appointment_id={feb_id}"
+    )
+    assert del1.status_code == 200
+    assert del1.json()["preserved_questions"] == 2
+    assert del1.json()["target_appointment_id"] == feb_id
+    feb_after_return = client.get(f"/api/v1/prep?appointment_id={feb_id}").json()
+    assert [q["question_text"] for q in feb_after_return["questions"]] == unanswered
+
+    # 2. Carry again to Feb 22, delete with default question_action=keep -> unassigned & visible in prep
+    repl2 = client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Replacement 2",
+            "appointment_date": "2027-02-22",
+            "fasting_required": True,
+            "carry_over_from_appointment_id": feb_id,
+        },
+    ).json()
+    del2 = client.delete(f"/api/v1/prep/appointments/{repl2['id']}")
+    assert del2.status_code == 200
+    assert del2.json()["preserved_questions"] == 2
+    assert del2.json()["target_appointment_id"] is None
+    unassigned_prep = client.get("/api/v1/prep").json()
+    assert unassigned_prep["selected_appointment"] is None
+    assert [q["question_text"] for q in unassigned_prep["questions"]] == unanswered
+
+    # Adding a new future appointment auto-attaches preserved unassigned questions
+    repl3 = client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Replacement 3",
+            "appointment_date": "2027-02-25",
+            "fasting_required": True,
+        },
+    ).json()
+    assert repl3["unanswered_question_count"] == 2
+    repl3_prep = client.get(f"/api/v1/prep?appointment_id={repl3['id']}").json()
+    assert [q["question_text"] for q in repl3_prep["questions"]] == unanswered
+
+    # 3. Explicit question_action=delete removes them
+    del3 = client.delete(f"/api/v1/prep/appointments/{repl3['id']}?question_action=delete")
+    assert del3.status_code == 200
+    assert del3.json()["preserved_questions"] == 0
+    assert client.get("/api/v1/prep").json()["questions"] == []
+    assert client.get(f"/api/v1/prep?appointment_id={feb_id}").json()["questions"] == []

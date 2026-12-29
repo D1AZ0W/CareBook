@@ -302,6 +302,7 @@ class AppointmentOut(BaseModel):
     original_doc_date: str | None = None
     is_primary: bool
     status: AppointmentStatus
+    unanswered_question_count: int = 0
     created_at: str
     updated_at: str
 
