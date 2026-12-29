@@ -899,6 +899,28 @@ def _build_daughter_context(
     return facts_text, "\n".join(fallback_lines).strip(), citations, allowed
 
 
+def preview_daughter_update(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    payload: DaughterUpdateGenerateRequest,
+) -> DaughterUpdateDraftOut:
+    """Return an instant verified template matching the chosen topics and tone."""
+    _, fallback_text, citations, _ = _build_daughter_context(
+        conn, settings, payload.topics, payload.tone
+    )
+    return DaughterUpdateDraftOut(
+        id=None,
+        tone=payload.tone,
+        topics=payload.topics,
+        draft_text=fallback_text,
+        citations=citations,
+        used_fallback=False,
+        verified_numbers_ok=True,
+        model=None,
+        updated_at=_utc_now(),
+    )
+
+
 async def generate_daughter_update(
     conn: sqlite3.Connection,
     settings: Settings,

@@ -54,11 +54,11 @@ def get_next_appointment(
     appointments: list[AppointmentOut] | None = None,
 ) -> tuple[AppointmentOut | None, date, int]:
     all_appts = appointments if appointments is not None else list_appointments(conn)
-    upcoming = [a for a in all_appts if a.status == "upcoming"]
+    ref_iso = reference_date.isoformat()
+    upcoming = [a for a in all_appts if a.status == "upcoming" and a.appointment_date >= ref_iso]
     if not upcoming:
         return None, fallback_date, (fallback_date - reference_date).days
-    ref_iso = reference_date.isoformat()
-    chosen = next((a for a in upcoming if a.appointment_date >= ref_iso), upcoming[0])
+    chosen = upcoming[0]
     effective_date = date.fromisoformat(chosen.appointment_date)
     return chosen, effective_date, (effective_date - reference_date).days
 
@@ -67,14 +67,24 @@ def build_prep_summary(
     conn: sqlite3.Connection,
     reference_date: date,
     followup_date: date,
+    *,
+    appointment_id: int | None = None,
 ) -> PrepResponse:
     appointments = list_appointments(conn)
     next_appt, effective_date, days_until = get_next_appointment(
         conn, reference_date, followup_date, appointments=appointments
     )
+    selected_appt = (
+        next((a for a in appointments if a.id == appointment_id), None)
+        if appointment_id is not None
+        else next_appt
+    )
+    if selected_appt is None:
+        selected_appt = next_appt
+    display_appt = selected_appt or next_appt
     fasting_note = (
         "Do not eat for 8 hours before the blood test. Water is allowed."
-        if (next_appt is None or next_appt.fasting_required)
+        if (display_appt is None or display_appt.fasting_required)
         else "No fasting required for this visit."
     )
     action_rows = conn.execute(
@@ -101,10 +111,19 @@ def build_prep_summary(
         for r in action_rows
     ]
 
-    checklist_rows = conn.execute("SELECT * FROM prep_checklist_items ORDER BY id ASC").fetchall()
+    if selected_appt is not None:
+        checklist_rows = conn.execute(
+            "SELECT * FROM prep_checklist_items WHERE appointment_id = ? ORDER BY id ASC",
+            (selected_appt.id,),
+        ).fetchall()
+    else:
+        checklist_rows = conn.execute(
+            "SELECT * FROM prep_checklist_items ORDER BY id ASC"
+        ).fetchall()
     checklist = [
         PrepChecklistItemOut(
             id=int(r["id"]),
+            appointment_id=r["appointment_id"],
             item_key=str(r["item_key"]),
             label=str(r["label"]),
             category=str(r["category"]),
@@ -116,17 +135,30 @@ def build_prep_summary(
         for r in checklist_rows
     ]
 
-    question_rows = conn.execute(
-        """
-        SELECT q.*, d.title AS doc_title, d.doc_date
-        FROM doctor_questions q
-        LEFT JOIN documents d ON d.id = q.source_doc_id
-        ORDER BY q.is_checked ASC, q.id ASC
-        """
-    ).fetchall()
+    if selected_appt is not None:
+        question_rows = conn.execute(
+            """
+            SELECT q.*, d.title AS doc_title, d.doc_date
+            FROM doctor_questions q
+            LEFT JOIN documents d ON d.id = q.source_doc_id
+            WHERE q.appointment_id = ?
+            ORDER BY q.is_checked ASC, q.id ASC
+            """,
+            (selected_appt.id,),
+        ).fetchall()
+    else:
+        question_rows = conn.execute(
+            """
+            SELECT q.*, d.title AS doc_title, d.doc_date
+            FROM doctor_questions q
+            LEFT JOIN documents d ON d.id = q.source_doc_id
+            ORDER BY q.is_checked ASC, q.id ASC
+            """
+        ).fetchall()
     questions = [
         DoctorQuestionOut(
             id=int(r["id"]),
+            appointment_id=r["appointment_id"],
             question_text=str(r["question_text"]),
             reason_text=str(r["reason_text"]),
             source_lane=str(r["source_lane"]),
@@ -158,6 +190,7 @@ def build_prep_summary(
         days_until_visit=days_until,
         days_until_next_visit=days_until,
         next_appointment=next_appt,
+        selected_appointment=selected_appt,
         appointments=appointments,
         fasting_note=fasting_note,
         followup_actions=followup_actions,

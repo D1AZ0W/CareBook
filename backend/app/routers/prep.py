@@ -1,7 +1,8 @@
 import sqlite3
 from datetime import UTC, datetime
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 
 from app.config import SettingsDep
 from app.db import DbDep
@@ -28,6 +29,7 @@ def _utc_now() -> str:
 def _row_to_question(row: sqlite3.Row) -> DoctorQuestionOut:
     return DoctorQuestionOut(
         id=int(row["id"]),
+        appointment_id=row["appointment_id"],
         question_text=str(row["question_text"]),
         reason_text=str(row["reason_text"]),
         source_lane=str(row["source_lane"]),
@@ -55,8 +57,14 @@ def _fetch_question(conn: sqlite3.Connection, question_id: int) -> sqlite3.Row |
 
 
 @router.get("")
-def get_prep(conn: DbDep, settings: SettingsDep) -> PrepResponse:
-    return build_prep_summary(conn, settings.reference_date, settings.followup_date)
+def get_prep(
+    conn: DbDep,
+    settings: SettingsDep,
+    appointment_id: Annotated[int | None, Query(gt=0)] = None,
+) -> PrepResponse:
+    return build_prep_summary(
+        conn, settings.reference_date, settings.followup_date, appointment_id=appointment_id
+    )
 
 
 @router.patch("/checklist/{item_id}")
@@ -79,6 +87,7 @@ def update_checklist_item(
     row = conn.execute("SELECT * FROM prep_checklist_items WHERE id = ?", (item_id,)).fetchone()
     return PrepChecklistItemOut(
         id=int(row["id"]),
+        appointment_id=row["appointment_id"],
         item_key=str(row["item_key"]),
         label=str(row["label"]),
         category=str(row["category"]),
@@ -102,12 +111,40 @@ def list_questions(conn: DbDep) -> list[DoctorQuestionOut]:
     return [_row_to_question(r) for r in rows]
 
 
+_HOME_STRIP_MERGE_NOTE = "Home strip note: Metformin 500 mg strip entered in My History."
+
+
 @router.post("/questions", status_code=status.HTTP_201_CREATED)
 def create_question(
     payload: DoctorQuestionCreate,
     conn: DbDep,
     response: Response,
 ) -> DoctorQuestionOut:
+    if payload.source_rule_code == "HIST_METFORMIN_500MG_DISCREPANCY":
+        doc_q = conn.execute(
+            """
+            SELECT q.*, d.title AS doc_title, d.doc_date
+            FROM doctor_questions q
+            LEFT JOIN documents d ON d.id = q.source_doc_id
+            WHERE q.source_rule_code = 'DOC_METFORMIN_DOSE_CONFLICT'
+            """
+        ).fetchone()
+        if doc_q:
+            existing_reason = str(doc_q["reason_text"] or "").strip()
+            if _HOME_STRIP_MERGE_NOTE not in existing_reason:
+                merged_reason = (
+                    f"{existing_reason} {_HOME_STRIP_MERGE_NOTE}".strip()
+                    if existing_reason
+                    else _HOME_STRIP_MERGE_NOTE
+                )
+                with conn:
+                    conn.execute(
+                        "UPDATE doctor_questions SET reason_text = ?, updated_at = ? WHERE id = ?",
+                        (merged_reason, _utc_now(), int(doc_q["id"])),
+                    )
+            response.status_code = status.HTTP_200_OK
+            return _row_to_question(_fetch_question(conn, int(doc_q["id"])))
+
     if payload.source_rule_code:
         existing = conn.execute(
             """
@@ -122,16 +159,24 @@ def create_question(
             response.status_code = status.HTTP_200_OK
             return _row_to_question(existing)
 
+    target_appt_id = payload.appointment_id
+    if target_appt_id is None:
+        primary_row = conn.execute(
+            "SELECT id FROM appointments WHERE source_type = 'document' ORDER BY id ASC LIMIT 1"
+        ).fetchone()
+        target_appt_id = int(primary_row["id"]) if primary_row else None
+
     now = _utc_now()
     with conn:
         cur = conn.execute(
             """
             INSERT INTO doctor_questions (
-                question_text, reason_text, source_lane, source_doc_id,
+                appointment_id, question_text, reason_text, source_lane, source_doc_id,
                 source_rule_code, source_quote, is_checked, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
             """,
             (
+                target_appt_id,
                 payload.question_text,
                 payload.reason_text,
                 payload.source_lane,
@@ -223,6 +268,21 @@ def create_appointment(payload: AppointmentCreate, conn: DbDep) -> AppointmentOu
             ),
         )
         new_id = int(cur.lastrowid)
+        checklist_label = (
+            "Do not eat for 8 hours before this visit (water is allowed)"
+            if payload.fasting_required
+            else "Bring any notes, questions, or medicine strips you want to share"
+        )
+        checklist_cat = "fasting" if payload.fasting_required else "discuss"
+        conn.execute(
+            """
+            INSERT INTO prep_checklist_items (
+                appointment_id, item_key, label, category, source_doc_id,
+                source_quote, is_completed, updated_at
+            ) VALUES (?, ?, ?, ?, NULL, NULL, 0, ?)
+            """,
+            (new_id, f"appt_{new_id}_prep", checklist_label, checklist_cat, now),
+        )
     return row_to_appointment(_fetch_appointment(conn, new_id))
 
 

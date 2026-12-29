@@ -271,9 +271,9 @@ def _insert_default_appointment(
     conn: sqlite3.Connection,
     settings: Settings,
     now: str,
-) -> None:
+) -> int:
     followup_iso = settings.followup_date.isoformat()
-    conn.execute(
+    cur = conn.execute(
         """
         INSERT INTO appointments (
             title, appointment_date, location, notes, fasting_required,
@@ -294,6 +294,7 @@ def _insert_default_appointment(
             now,
         ),
     )
+    return int(cur.lastrowid)
 
 
 def ensure_default_appointment(
@@ -302,13 +303,30 @@ def ensure_default_appointment(
     *,
     now: str | None = None,
 ) -> None:
-    """Backfill the Document 10 visit on existing DBs without wiping Lane 2 data."""
-    count = int(conn.execute("SELECT COUNT(*) FROM appointments").fetchone()[0])
-    if count > 0:
-        return
+    """Backfill the Document 10 visit and scope existing prep rows on upgrade."""
     ts = now or _utc_now()
     with conn:
-        _insert_default_appointment(conn, settings, ts)
+        count = int(conn.execute("SELECT COUNT(*) FROM appointments").fetchone()[0])
+        if count == 0:
+            primary_id = _insert_default_appointment(conn, settings, ts)
+        else:
+            row = conn.execute(
+                "SELECT id FROM appointments WHERE source_type = 'document' ORDER BY id ASC LIMIT 1"
+            ).fetchone()
+            primary_id = int(row["id"]) if row else None
+        if primary_id is not None:
+            conn.execute(
+                "UPDATE prep_checklist_items SET appointment_id = ? WHERE appointment_id IS NULL",
+                (primary_id,),
+            )
+            conn.execute(
+                "UPDATE doctor_questions SET appointment_id = ? WHERE appointment_id IS NULL",
+                (primary_id,),
+            )
+        conn.execute(
+            "UPDATE prep_checklist_items SET label = ? WHERE item_key = 'fasting_8hr'",
+            ("Do not eat for 8 hours before the fasting blood test (water is allowed)",),
+        )
 
 
 def seed_lane2_demo(
@@ -505,7 +523,7 @@ def seed_lane2_demo(
         conn.execute("DELETE FROM chat_messages")
         conn.execute("DELETE FROM daughter_update_drafts")
         conn.execute("DELETE FROM appointments")
-        _insert_default_appointment(conn, settings, now)
+        primary_appt_id = _insert_default_appointment(conn, settings, now)
 
         for category, label, structured, notes, is_active, recorded_date in history_rows:
             conn.execute(
@@ -531,22 +549,33 @@ def seed_lane2_demo(
             conn.execute(
                 """
                 INSERT INTO prep_checklist_items (
-                    item_key, label, category, source_doc_id, source_quote,
+                    appointment_id, item_key, label, category, source_doc_id, source_quote,
                     is_completed, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (item_key, label, category, doc_id, quote, is_completed, now),
+                (primary_appt_id, item_key, label, category, doc_id, quote, is_completed, now),
             )
 
         for q_text, reason, lane, doc_id, rule_code, quote, is_checked in question_rows:
             conn.execute(
                 """
                 INSERT INTO doctor_questions (
-                    question_text, reason_text, source_lane, source_doc_id,
+                    appointment_id, question_text, reason_text, source_lane, source_doc_id,
                     source_rule_code, source_quote, is_checked, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (q_text, reason, lane, doc_id, rule_code, quote, is_checked, now, now),
+                (
+                    primary_appt_id,
+                    q_text,
+                    reason,
+                    lane,
+                    doc_id,
+                    rule_code,
+                    quote,
+                    is_checked,
+                    now,
+                    now,
+                ),
             )
 
     return True

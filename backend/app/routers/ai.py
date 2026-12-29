@@ -9,6 +9,7 @@ from app.ai.services import (
     generate_daughter_update,
     get_chat_history,
     get_latest_daughter_update,
+    preview_daughter_update,
     save_latest_daughter_update,
 )
 from app.config import SettingsDep
@@ -62,6 +63,15 @@ async def post_explain_document(
 ) -> DocumentExplanationResponse:
     regenerate = payload.regenerate if payload is not None else False
     return await explain_document(conn, settings, doc_id, regenerate=regenerate)
+
+
+@router.post("/daughter-update/preview")
+def post_daughter_update_preview(
+    payload: DaughterUpdateGenerateRequest,
+    conn: DbDep,
+    settings: SettingsDep,
+) -> DaughterUpdateDraftOut:
+    return preview_daughter_update(conn, settings, payload)
 
 
 @router.post("/daughter-update")

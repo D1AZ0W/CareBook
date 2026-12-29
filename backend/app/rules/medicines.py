@@ -153,10 +153,11 @@ def reconcile_medicines(
                 "Your records disagree: Dr. A. Sample's 12 May note increased Metformin to "
                 "1000 mg twice daily, and 10 November continued the 12 May doses without printing "
                 "the number. Your 19 July hospital summary wrote 500 mg twice daily from "
-                "unverified recall. CareBook cannot tell you which dose to take — please ask "
-                "Dr. A. Sample to confirm."
+                "unverified recall. CareBook cannot tell you which dose to take — hold onto all "
+                "Metformin strips (500 mg and 1000 mg) and bring them to Dr. A. Sample to confirm "
+                "before discarding anything."
             ),
-            action_label="Bring your Metformin strips and confirm with Dr. A. Sample",
+            action_label="Hold all Metformin strips (500 mg & 1000 mg) and confirm with Dr. A. Sample",
             citations=[
                 _doc_citation(
                     conn,
@@ -272,42 +273,6 @@ def reconcile_medicines(
                         "Azithromycin 500 mg Once daily — For 3 days, then stop",
                     ),
                 )
-            ],
-        ),
-        MedicineStripItem(
-            medicine_name="Metformin",
-            dose="500 mg",
-            frequency="Twice daily",
-            timing_note="Old or conflicting strength",
-            group="stopped_or_old_strips",
-            status_code="HOLD_TO_CONFIRM",
-            status_label="Hold to confirm at visit",
-            plain_note=(
-                "Do not guess or mix 500 mg and 1000 mg strips. Keep any Metformin 500 mg strip "
-                "separate and bring it to Dr. A. Sample at your next visit to confirm your exact dose."
-            ),
-            action_label="Bring to your next visit before discarding",
-            citations=[
-                _doc_citation(
-                    conn,
-                    5,
-                    _latest_quote(
-                        conn,
-                        5,
-                        "Metformin",
-                        "Metformin — Increased: 1000 mg twice daily, with meals",
-                    ),
-                ),
-                _doc_citation(
-                    conn,
-                    7,
-                    _latest_quote(
-                        conn,
-                        7,
-                        "Metformin",
-                        "Metformin 500 mg twice daily",
-                    ),
-                ),
             ],
         ),
     ]

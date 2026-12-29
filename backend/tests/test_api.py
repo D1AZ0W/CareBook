@@ -277,3 +277,91 @@ def test_story_allergies_are_dynamic_from_db(client, seeded_conn) -> None:
     assert empty["allergies"] == []
     assert empty["patient"]["allergy_banner"] == "No clinic-recorded allergies"
     assert empty["patient"]["allergy_doc_count"] == 0
+
+
+def test_prep_scoping_merge_past_visit_and_daughter_preview(
+    client, seeded_conn, test_settings
+) -> None:
+    from app.db import init_schema
+    from app.ingest.seed import ensure_default_appointment
+
+    # Personal visit has its own checklist and questions, isolated from Feb 9 visit
+    personal = client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Eye review",
+            "appointment_date": "2027-01-12",
+            "location": "Tea Clinic",
+            "fasting_required": False,
+        },
+    )
+    assert personal.status_code == 201
+    personal_id = personal.json()["id"]
+
+    personal_prep = client.get(f"/api/v1/prep?appointment_id={personal_id}").json()
+    assert personal_prep["selected_appointment"]["id"] == personal_id
+    assert "No fasting" in personal_prep["fasting_note"]
+    assert len(personal_prep["checklist"]) == 1
+    assert personal_prep["questions"] == []
+
+    feb_id = next(a["id"] for a in personal_prep["appointments"] if a["source_type"] == "document")
+    feb_prep = client.get(f"/api/v1/prep?appointment_id={feb_id}").json()
+    assert len(feb_prep["checklist"]) == 4
+    assert len(feb_prep["questions"]) == 2
+
+    # Merging HIST_METFORMIN_500MG_DISCREPANCY updates DOC_METFORMIN_DOSE_CONFLICT in place
+    doc_q = next(
+        q for q in feb_prep["questions"] if q["source_rule_code"] == "DOC_METFORMIN_DOSE_CONFLICT"
+    )
+    merged = client.post(
+        "/api/v1/prep/questions",
+        json={
+            "question_text": "Which dose of Metformin should I take?",
+            "reason_text": "Home strip check",
+            "source_lane": "my_history",
+            "source_rule_code": "HIST_METFORMIN_500MG_DISCREPANCY",
+        },
+    )
+    assert merged.status_code == 200
+    assert merged.json()["id"] == doc_q["id"]
+    assert "Home strip note:" in merged.json()["reason_text"]
+    assert len(client.get(f"/api/v1/prep?appointment_id={feb_id}").json()["questions"]) == 2
+
+    # Backfill migration fills NULL appointment_id cleanly
+    with seeded_conn:
+        seeded_conn.execute("UPDATE prep_checklist_items SET appointment_id = NULL")
+        seeded_conn.execute("UPDATE doctor_questions SET appointment_id = NULL")
+    init_schema(seeded_conn)
+    ensure_default_appointment(seeded_conn, test_settings)
+    null_checks = int(
+        seeded_conn.execute(
+            "SELECT COUNT(*) FROM prep_checklist_items WHERE appointment_id IS NULL"
+        ).fetchone()[0]
+    )
+    null_qs = int(
+        seeded_conn.execute(
+            "SELECT COUNT(*) FROM doctor_questions WHERE appointment_id IS NULL"
+        ).fetchone()[0]
+    )
+    assert null_checks == 0
+    assert null_qs == 0
+
+    # Past visit (before REFERENCE_DATE) is never picked as next_appointment
+    past = client.post(
+        "/api/v1/prep/appointments",
+        json={"title": "Past check", "appointment_date": "2026-12-01", "fasting_required": False},
+    )
+    assert past.status_code == 201
+    after_past = client.get("/api/v1/prep").json()
+    assert after_past["next_appointment"]["appointment_date"] == "2027-01-12"
+
+    # Daughter preview immediately reflects toggled topics without HbA1c/LDL when excluded
+    preview = client.post(
+        "/api/v1/ai/daughter-update/preview",
+        json={"topics": ["lifestyle_wins"], "tone": "short_whatsapp"},
+    )
+    assert preview.status_code == 200
+    text = preview.json()["draft_text"]
+    assert "tea without sugar" in text.lower()
+    assert "hba1c" not in text.lower()
+    assert "ldl" not in text.lower()

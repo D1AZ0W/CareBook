@@ -142,6 +142,7 @@ CREATE TABLE IF NOT EXISTS patient_history_items (
 
 CREATE TABLE IF NOT EXISTS doctor_questions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    appointment_id INTEGER REFERENCES appointments(id) ON DELETE CASCADE,
     question_text TEXT NOT NULL,
     reason_text TEXT NOT NULL DEFAULT '',
     source_lane TEXT NOT NULL CHECK(
@@ -157,6 +158,7 @@ CREATE TABLE IF NOT EXISTS doctor_questions (
 
 CREATE TABLE IF NOT EXISTS prep_checklist_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    appointment_id INTEGER REFERENCES appointments(id) ON DELETE CASCADE,
     item_key TEXT UNIQUE NOT NULL,
     label TEXT NOT NULL,
     category TEXT NOT NULL CHECK(category IN ('fasting', 'strips', 'discuss')),
@@ -240,6 +242,14 @@ def connect(db_path: Path) -> sqlite3.Connection:
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_SQL)
+    # Idempotent column migration for existing local SQLite databases.
+    for table in ("doctor_questions", "prep_checklist_items"):
+        cols = {str(r["name"]) for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if "appointment_id" not in cols:
+            conn.execute(
+                f"ALTER TABLE {table} ADD COLUMN appointment_id INTEGER "
+                "REFERENCES appointments(id) ON DELETE CASCADE"
+            )
     conn.commit()
 
 

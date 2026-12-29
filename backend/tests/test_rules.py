@@ -40,10 +40,12 @@ def test_medicine_strip_reconciliation(seeded_conn) -> None:
     assert {c.doc_id for c in met.citations} == {5, 7, 10}
 
     stopped_pairs = {(m.medicine_name, m.dose) for m in summary.stopped_or_old_strips}
-    assert ("Amlodipine", "5 mg") in stopped_pairs
-    assert ("Atorvastatin", "10 mg") in stopped_pairs
-    assert ("Azithromycin", "500 mg") in stopped_pairs
-    assert ("Metformin", "500 mg") in stopped_pairs
+    assert stopped_pairs == {
+        ("Amlodipine", "5 mg"),
+        ("Atorvastatin", "10 mg"),
+        ("Azithromycin", "500 mg"),
+    }
+    assert ("Metformin", "500 mg") not in stopped_pairs
 
     assert len(summary.inpatient_history) == 1
     assert "non-penicillin" in summary.inpatient_history[0].medicine_name.lower()

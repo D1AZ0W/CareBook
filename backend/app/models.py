@@ -265,6 +265,7 @@ class HistoryDeleteResponse(BaseModel):
 
 class PrepChecklistItemOut(BaseModel):
     id: int
+    appointment_id: int | None = None
     item_key: str
     label: str
     category: Literal["fasting", "strips", "discuss"]
@@ -333,6 +334,7 @@ class AppointmentUpdate(BaseModel):
 
 
 class DoctorQuestionCreate(BaseModel):
+    appointment_id: int | None = None
     question_text: NonEmptyStr
     reason_text: str = ""
     source_lane: QuestionSourceLane = "custom"
@@ -349,6 +351,7 @@ class DoctorQuestionUpdate(BaseModel):
 
 class DoctorQuestionOut(BaseModel):
     id: int
+    appointment_id: int | None = None
     question_text: str
     reason_text: str
     source_lane: QuestionSourceLane
@@ -381,6 +384,7 @@ class PrepResponse(BaseModel):
     days_until_visit: int
     days_until_next_visit: int
     next_appointment: AppointmentOut | None = None
+    selected_appointment: AppointmentOut | None = None
     appointments: list[AppointmentOut] = Field(default_factory=list)
     fasting_note: str
     followup_actions: list[FollowupActionOut]
