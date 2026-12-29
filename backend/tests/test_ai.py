@@ -774,7 +774,108 @@ def test_ask_uses_live_schedule_for_expired_and_custom_appointments(client) -> N
     assert "eye review" in mar_answer
     assert "2027-03-10" in mar_answer
     assert "no fasting is needed" in mar_answer
-    assert len(mar_data["citations"]) == 1
+    assert len(mar_data["citations"]) >= 1
     assert mar_data["citations"][0]["source_type"] == "my_history"
     assert "Eye review" in mar_data["citations"][0]["label"]
     assert all(c["doc_id"] != 10 for c in mar_data["citations"])
+
+
+def test_ai_booking_distinction_unconfirmed_vaccine_outcome_recall_and_fasting_synonyms(
+    client, monkeypatch
+) -> None:
+    # Advance to 10 Feb 2027 (day after Feb 9 appointment)
+    client.put("/api/v1/demo/reference-date", json={"reference_date": "2027-02-10"})
+
+    # Problem 4: Natural fasting phrasing with no upcoming visit + simulated timestamp
+    for q in (
+        "Do I still need to skip breakfast tomorrow for my blood test?",
+        "Can I have breakfast tomorrow?",
+    ):
+        resp = client.post("/api/v1/ai/ask", json={"question": q})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["created_at"].startswith("2027-02-10T")
+        assert "do not have an upcoming appointment" in data["answer"].lower()
+        assert "no longer apply" in data["answer"].lower()
+
+    # Problem 2: Mark Feb 9 attended without vaccine note -> must say unconfirmed, never "No"
+    feb_id = client.get("/api/v1/prep").json()["appointments"][0]["id"]
+    client.patch(
+        f"/api/v1/prep/appointments/{feb_id}",
+        json={
+            "status": "completed",
+            "outcome_notes": "Wrote questions in my blue notebook, forgot to ask about the urine test.",
+        },
+    )
+    vax_resp = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Did I get my pneumonia vaccine at my last visit?"},
+    )
+    assert vax_resp.status_code == 200
+    vax_data = vax_resp.json()
+    vax_lower = vax_data["answer"].lower()
+    assert vax_data["is_uncertain"] is True
+    assert not vax_lower.startswith("no,")
+    assert "couldn't find" in vax_lower or "confirming" in vax_lower
+    assert "planned for discussion" in vax_lower
+
+    # Problem 3: Recall saved appointment outcome notes (blue notebook & forgotten urine test)
+    async def helpful_outcome_llm(*_args, schema_model, **_kwargs):
+        return schema_model(
+            answer="Your saved visit note says you forgot to ask about the urine test.",
+            cited_ids=[f"hist:outcome_{feb_id}"],
+        )
+
+    monkeypatch.setattr(services, "chat_json", helpful_outcome_llm)
+    forgot_resp = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "What did I forget to ask about at my February 9 visit?"},
+    )
+    assert forgot_resp.status_code == 200
+    assert forgot_resp.json()["is_uncertain"] is False
+    assert "urine test" in forgot_resp.json()["answer"].lower()
+    assert any("Visit outcome" in c["label"] for c in forgot_resp.json()["citations"])
+
+    async def forgetful_llm(*_args, schema_model, **_kwargs):
+        return schema_model(
+            answer="I couldn't find anything about that in your documents.",
+            cited_ids=[],
+        )
+
+    monkeypatch.setattr(services, "chat_json", forgetful_llm)
+    nb_resp = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "What does my saved note say about my blue notebook?"},
+    )
+    assert nb_resp.status_code == 200
+    nb_data = nb_resp.json()
+    assert nb_data["is_uncertain"] is False
+    assert "blue notebook" in nb_data["answer"].lower()
+    assert any("Visit outcome" in c["label"] for c in nb_data["citations"])
+
+    # Problem 1: Eye booking vs August 2027 annual recommendation
+    client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Eye review QA",
+            "appointment_date": "2027-03-10",
+            "location": "Tea Clinic",
+            "notes": "Bring glasses",
+            "fasting_required": False,
+        },
+    )
+    eye_resp = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "I have an eye check coming up. Where is it and what should I bring?"},
+    )
+    assert eye_resp.status_code == 200
+    eye_data = eye_resp.json()
+    eye_lower = eye_data["answer"].lower()
+    assert "10 mar 2027" in eye_lower
+    assert "tea clinic" in eye_lower
+    assert "bring glasses" in eye_lower
+    assert "insurance" not in eye_lower
+    assert "august 2027" in eye_lower
+    assert "separately recommends" in eye_lower
+    assert eye_data["citations"][0]["source_type"] == "my_history"
+    assert "Eye review QA" in eye_data["citations"][0]["label"]

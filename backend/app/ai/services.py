@@ -163,6 +163,10 @@ def _utc_now() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
+def _reference_timestamp(settings: Settings) -> str:
+    return f"{settings.reference_date.isoformat()}T{datetime.now(UTC).strftime('%H:%M:%S')}+00:00"
+
+
 def is_clinical_decision_question(question: str) -> bool:
     q = question.lower()
     return any(re.search(pattern, q) for pattern in _DECISION_PATTERNS)
@@ -319,8 +323,9 @@ def _persist_message(
     source_rule_code: str | None = None,
     used_fallback: bool = False,
     fallback_reason: AskFallbackReason | None = None,
+    created_at: str | None = None,
 ) -> tuple[int, str]:
-    now = _utc_now()
+    now = created_at or _utc_now()
     flags = {
         "is_uncertain": is_uncertain,
         "defer_to_doctor": defer_to_doctor,
@@ -520,23 +525,114 @@ _OTHER_CLINICAL_TERMS = {
 }
 
 
+_NATURAL_FASTING_RE = re.compile(
+    r"\b(?:"
+    r"fast(?:ing)?|"
+    r"skip(?:ping)?\s+(?:breakfast|meals?|food|eating)|"
+    r"empty\s+stomach|"
+    r"(?:can|may|should)\s+i\s+(?:eat|have)\s+(?:breakfast|food|a\s+meal|anything)|"
+    r"avoid\s+eating|"
+    r"(?:not|don'?t)\s+eat(?:ing)?\s+before|"
+    r"blood\s+test\s+(?:tomorrow|today|coming\s+up|scheduled|next)|"
+    r"(?:is|when\s+is)\s+my\s+(?:next\s+)?blood\s+test"
+    r")\b"
+)
+_RETROSPECTIVE_TERMS = {
+    "forgot",
+    "forget",
+    "happened",
+    "outcome",
+    "notebook",
+    "wrote",
+    "written",
+    "saved",
+    "did",
+    "was",
+    "were",
+    "last",
+    "previous",
+    "past",
+}
+_UPCOMING_BOOKING_RE = re.compile(
+    r"\b(?:coming\s+up|where\s+is|what\s+should\s+i\s+bring|what\s+to\s+bring|"
+    r"booked|scheduled|upcoming|appointment|visit|review)\b"
+)
+
+
 def _match_schedule_question_reply(
     conn: sqlite3.Connection,
     settings: Settings,
     question: str,
 ) -> tuple[str, list[AiCitation]] | None:
-    tokens = set(re.findall(r"[a-z0-9]+", question.lower()))
-    if not (tokens & _SCHEDULE_TRIGGER_TERMS) or (tokens & _OTHER_CLINICAL_TERMS):
+    q_lower = question.lower()
+    tokens = set(re.findall(r"[a-z0-9]+", q_lower))
+    if tokens & _RETROSPECTIVE_TERMS:
+        return None
+
+    is_fasting_q = bool(_NATURAL_FASTING_RE.search(q_lower))
+    is_booking_q = bool(_UPCOMING_BOOKING_RE.search(q_lower))
+    is_pure_schedule = bool(tokens & _SCHEDULE_TRIGGER_TERMS) and not (
+        tokens & _OTHER_CLINICAL_TERMS
+    )
+    med_terms = {
+        "medicine",
+        "medicines",
+        "med",
+        "meds",
+        "strip",
+        "strips",
+        "tablet",
+        "tablets",
+        "pill",
+        "pills",
+        "metformin",
+        "losartan",
+        "atorvastatin",
+        "amlodipine",
+        "azithromycin",
+        "dose",
+        "doses",
+    }
+    if tokens & med_terms:
+        return None
+    if not (is_pure_schedule or is_fasting_q or is_booking_q):
         return None
 
     appointments = list_appointments(conn)
+    ref_iso = settings.reference_date.isoformat()
+    upcoming_appts = [
+        a for a in appointments if a.status == "upcoming" and a.appointment_date >= ref_iso
+    ]
     next_appt, effective_date, days = get_next_appointment(
         conn, settings.reference_date, settings.followup_date, appointments=appointments
     )
-    ref_iso = settings.reference_date.isoformat()
     ref_label = f"{settings.reference_date.day} {settings.reference_date.strftime('%b %Y')}"
 
-    if next_appt is None:
+    # Topic-specific upcoming booking lookup (e.g. "eye check coming up — where and what to bring?")
+    topic_words = [
+        tok
+        for tok in ("eye", "eyes", "vision", "bp", "heart", "dental", "diabetes", "clinic", "blood")
+        if tok in tokens
+    ]
+    matched_topic_appt = None
+    if upcoming_appts and topic_words and is_booking_q:
+        for appt in upcoming_appts:
+            hay = f"{appt.title} {appt.location} {appt.notes}".lower()
+            if any(
+                (w.rstrip("s") in hay) if len(w) >= 4 else bool(re.search(rf"\b{w}\b", hay))
+                for w in topic_words
+            ):
+                matched_topic_appt = appt
+                break
+        if matched_topic_appt is None and not is_fasting_q and not is_pure_schedule:
+            return None
+
+    target_appt = matched_topic_appt or next_appt
+    if target_appt is not None:
+        effective_date = date.fromisoformat(target_appt.appointment_date)
+        days = (effective_date - settings.reference_date).days
+
+    if target_appt is None:
         past = sorted(
             [a for a in appointments if a.appointment_date < ref_iso or a.status != "upcoming"],
             key=lambda a: (a.appointment_date, a.id),
@@ -545,7 +641,7 @@ def _match_schedule_question_reply(
         if not past:
             return (
                 (
-                    f"As of {ref_label}, no upcoming appointment is recorded yet. "
+                    f"As of {ref_label}, no upcoming appointment or blood test is recorded yet. "
                     "You can add your next appointment in Visit Prep."
                 ),
                 [],
@@ -588,44 +684,64 @@ def _match_schedule_question_reply(
             )
         return answer, citations
 
-    visit_dt = date.fromisoformat(next_appt.appointment_date)
+    visit_dt = date.fromisoformat(target_appt.appointment_date)
     visit_label = f"{visit_dt.day} {visit_dt.strftime('%b %Y')}"
     countdown = "today" if days == 0 else ("1 day away" if days == 1 else f"{days} days away")
-    loc_text = f" at {next_appt.location}" if next_appt.location else ""
+    loc_text = f" at {target_appt.location}" if target_appt.location else ""
     fasting_sentence = (
         "You need an 8-hour fasting blood test before this visit (water is allowed)."
-        if next_appt.fasting_required
+        if target_appt.fasting_required
         else "No fasting is needed for this visit."
     )
     fasting_excerpt = (
         "fasting blood test (8 hours, water allowed)"
-        if next_appt.fasting_required
+        if target_appt.fasting_required
         else "no fasting required"
     )
+    reminder_sentence = f" Saved reminder: {target_appt.notes}." if target_appt.notes else ""
+    reminder_excerpt = f" Saved reminder: {target_appt.notes}." if target_appt.notes else ""
 
-    if next_appt.source_type == "my_history":
+    if target_appt.source_type == "my_history":
         answer = (
-            f"Your next appointment is {next_appt.title} on {visit_label} "
-            f"({next_appt.appointment_date}, {countdown}){loc_text}. {fasting_sentence}"
+            f"Your next appointment is {target_appt.title} on {visit_label} "
+            f"({target_appt.appointment_date}, {countdown}){loc_text}. "
+            f"{fasting_sentence}{reminder_sentence}"
         )
         citations = [
             AiCitation(
                 source_type="my_history",
-                label=f"My History · Upcoming visit: {next_appt.title}",
-                date=next_appt.appointment_date,
+                label=f"My History · Upcoming visit: {target_appt.title}",
+                date=target_appt.appointment_date,
                 excerpt=(
-                    f"{next_appt.title} on {next_appt.appointment_date}{loc_text} — "
-                    f"{fasting_excerpt}."
+                    f"{target_appt.title} on {target_appt.appointment_date}{loc_text} — "
+                    f"{fasting_excerpt}.{reminder_excerpt}"
                 ),
             )
         ]
+        if "eye" in q_lower or "eye" in target_appt.title.lower():
+            answer += (
+                " Your August 2026 eye screening report separately recommends a routine "
+                "annual eye check around August 2027."
+            )
+            citations.append(
+                AiCitation(
+                    source_type="document",
+                    label="Previous screening recommendation · Diabetic eye screening",
+                    date="2026-08-02",
+                    excerpt=(
+                        "No signs of diabetic eye disease in either eye. "
+                        "Repeat diabetic eye screening in 12 months (August 2027)."
+                    ),
+                    doc_id=8,
+                )
+            )
         return answer, citations
 
     rescheduled_note = ""
     citations = []
-    if next_appt.source_doc_id:
-        doc_title = next_appt.source_doc_title or "Outpatient visit note"
-        doc_date = next_appt.source_doc_date or "2026-11-10"
+    if target_appt.source_doc_id:
+        doc_title = target_appt.source_doc_title or "Outpatient visit note"
+        doc_date = target_appt.source_doc_date or "2026-11-10"
         citations.append(
             AiCitation(
                 source_type="document",
@@ -635,27 +751,149 @@ def _match_schedule_question_reply(
                     "Next visit 2027-02-09, with a fasting blood test. "
                     "Do not eat for 8 hours before the test. Water is allowed."
                 ),
-                doc_id=next_appt.source_doc_id,
+                doc_id=target_appt.source_doc_id,
             )
         )
-    if next_appt.original_doc_date and next_appt.original_doc_date != next_appt.appointment_date:
-        orig_dt = date.fromisoformat(next_appt.original_doc_date)
+    if (
+        target_appt.original_doc_date
+        and target_appt.original_doc_date != target_appt.appointment_date
+    ):
+        orig_dt = date.fromisoformat(target_appt.original_doc_date)
         orig_label = f"{orig_dt.day} {orig_dt.strftime('%b %Y')}"
         rescheduled_note = f" (Originally recorded for {orig_label} in your clinic note.)"
         citations.append(
             AiCitation(
                 source_type="my_history",
-                label=f"My History · Rescheduled visit: {next_appt.title}",
-                date=next_appt.appointment_date,
-                excerpt=(f"Rescheduled to {next_appt.appointment_date} — {fasting_excerpt}."),
+                label=f"My History · Rescheduled visit: {target_appt.title}",
+                date=target_appt.appointment_date,
+                excerpt=(f"Rescheduled to {target_appt.appointment_date} — {fasting_excerpt}."),
             )
         )
     answer = (
-        f"Your next appointment is {next_appt.title} on {visit_label} "
+        f"Your next appointment is {target_appt.title} on {visit_label} "
         f"({effective_date.isoformat()}, {countdown}){loc_text}. "
         f"{fasting_sentence}{rescheduled_note}"
     )
     return answer, citations
+
+
+def _match_post_visit_confirmation_reply(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    question: str,
+) -> tuple[str, list[AiCitation], str | None] | None:
+    q_lower = question.lower()
+    if not re.search(r"\b(?:did i|was i|have i|did the doctor|did we)\b", q_lower):
+        return None
+    if not re.search(
+        r"\b(?:last visit|previous visit|february|feb 9|that visit|my visit|"
+        r"get|receive|given|repeat|done)\b",
+        q_lower,
+    ):
+        return None
+    asks_pneumonia = "pneumonia" in q_lower or "vaccine" in q_lower
+    asks_urine = "urine" in q_lower or "acr" in q_lower or "kidney" in q_lower
+    if not (asks_pneumonia or asks_urine):
+        return None
+
+    ref_iso = settings.reference_date.isoformat()
+    appointments = list_appointments(conn)
+    past = sorted(
+        [a for a in appointments if a.appointment_date <= ref_iso or a.status == "completed"],
+        key=lambda a: (a.appointment_date, a.id),
+        reverse=True,
+    )
+    if not past:
+        return None
+    last_past = past[0]
+    past_dt = date.fromisoformat(last_past.appointment_date)
+    past_label = f"{past_dt.day} {past_dt.strftime('%b %Y')}"
+
+    # Check Maya's saved visit outcome notes first
+    keywords = ("pneumonia", "vaccine") if asks_pneumonia else ("urine", "acr", "kidney")
+    for appt in past:
+        out_lower = appt.outcome_notes.lower()
+        if out_lower and any(k in out_lower for k in keywords):
+            return (
+                (
+                    f"Your saved outcome note for {appt.title} ({appt.appointment_date}) says: "
+                    f"“{appt.outcome_notes}”"
+                ),
+                [
+                    AiCitation(
+                        source_type="my_history",
+                        label=f"My History · Visit outcome ({appt.title})",
+                        date=appt.appointment_date,
+                        excerpt=appt.outcome_notes,
+                    )
+                ],
+                None,
+            )
+
+    # Check whether any post-visit document or history item confirms it
+    post_doc = conn.execute(
+        "SELECT id, title, doc_date, raw_text FROM documents WHERE doc_date >= ? ORDER BY doc_date DESC",
+        (last_past.appointment_date,),
+    ).fetchall()
+    for d in post_doc:
+        if any(k in str(d["raw_text"]).lower() for k in keywords):
+            return None
+
+    post_hist = conn.execute(
+        "SELECT id, label, notes, recorded_date FROM patient_history_items WHERE recorded_date >= ?",
+        (last_past.appointment_date,),
+    ).fetchall()
+    for h in post_hist:
+        if any(k in f"{h['label']} {h['notes']}".lower() for k in keywords):
+            return None
+
+    if asks_pneumonia:
+        return (
+            (
+                "Your 15 Sep 2026 vaccination record and 10 Nov 2026 clinic note say the "
+                "pneumonia vaccine was planned for discussion at your February visit. "
+                "However, I couldn't find any post-visit record or saved visit note confirming "
+                f"whether you received it at your {past_label} visit. You can record what "
+                "happened in Visit Prep or check with Sample Valley Clinic."
+            ),
+            [
+                AiCitation(
+                    source_type="document",
+                    label="Pre-visit plan · Vaccination record",
+                    date="2026-09-15",
+                    excerpt="Pneumonia vaccine was mentioned but not given. To be discussed with her doctor.",
+                    doc_id=9,
+                ),
+                AiCitation(
+                    source_type="document",
+                    label="Pre-visit plan · Outpatient visit note",
+                    date="2026-11-10",
+                    excerpt="Pneumonia vaccine to be discussed at that visit.",
+                    doc_id=10,
+                ),
+            ],
+            f"Can you confirm whether I received the pneumonia vaccine at my {past_label} visit?",
+        )
+
+    return (
+        (
+            "Your 10 Feb 2026 lab report shows your last recorded urine kidney test (ACR) "
+            "was 18 mg/g (normal), with a yearly check due around Feb 2027. "
+            "However, I couldn't find any post-visit result or saved visit note confirming "
+            f"whether it was repeated at your {past_label} visit. You can record what "
+            "happened in Visit Prep or check with Sample Valley Clinic."
+        ),
+        [
+            AiCitation(
+                source_type="document",
+                label="Previous lab report · Laboratory report",
+                date="2026-02-10",
+                excerpt="Urine albumin/creatinine ratio: 18 mg/g (normal).",
+                doc_id=2,
+            )
+        ],
+        f"Was my yearly urine kidney test (ACR) repeated at my {past_label} visit?",
+    )
 
 
 async def ask_carebook(
@@ -665,7 +903,15 @@ async def ask_carebook(
 ) -> AskResponse:
     question = payload.question.strip()
     session_id = payload.session_id or "default"
-    _persist_message(conn, session_id=session_id, role="user", content=question, citations=[])
+    ref_ts = _reference_timestamp(settings)
+    _persist_message(
+        conn,
+        session_id=session_id,
+        role="user",
+        content=question,
+        citations=[],
+        created_at=ref_ts,
+    )
 
     # Conversational gate: respond warmly to greetings, thanks, or help before FTS5 / Ollama
     if conv_reply := match_conversational_reply(question):
@@ -680,6 +926,7 @@ async def ask_carebook(
             suggested_doctor_question=None,
             used_fallback=False,
             fallback_reason=None,
+            created_at=ref_ts,
         )
         return AskResponse(
             id=msg_id,
@@ -708,6 +955,7 @@ async def ask_carebook(
             is_uncertain=False,
             defer_to_doctor=False,
             used_fallback=False,
+            created_at=ref_ts,
         )
         return AskResponse(
             id=msg_id,
@@ -716,6 +964,37 @@ async def ask_carebook(
             is_uncertain=False,
             defer_to_doctor=False,
             suggested_doctor_question=None,
+            source_rule_code=None,
+            used_fallback=False,
+            fallback_reason=None,
+            created_at=created_at,
+        )
+
+    # Post-visit confirmation gate: distinguish unconfirmed from confirmed-not-received
+    if not payload.focus_doc_id and (
+        pv_match := _match_post_visit_confirmation_reply(conn, settings, question)
+    ):
+        pv_answer, pv_citations, pv_suggested = pv_match
+        is_uncertain = pv_suggested is not None
+        msg_id, created_at = _persist_message(
+            conn,
+            session_id=session_id,
+            role="assistant",
+            content=pv_answer,
+            citations=pv_citations,
+            is_uncertain=is_uncertain,
+            defer_to_doctor=False,
+            suggested_doctor_question=pv_suggested,
+            used_fallback=False,
+            created_at=ref_ts,
+        )
+        return AskResponse(
+            id=msg_id,
+            answer=pv_answer,
+            citations=pv_citations,
+            is_uncertain=is_uncertain,
+            defer_to_doctor=False,
+            suggested_doctor_question=pv_suggested,
             source_rule_code=None,
             used_fallback=False,
             fallback_reason=None,
@@ -749,6 +1028,7 @@ async def ask_carebook(
             defer_to_doctor=defer,
             suggested_doctor_question=suggested,
             used_fallback=False,
+            created_at=ref_ts,
         )
         return AskResponse(
             id=msg_id,
@@ -778,7 +1058,10 @@ async def ask_carebook(
         "Use ONLY the XML blocks. Keep records, leaflet, and My History separate. "
         "For [leaflet:4], say Dr. A. Sample's instructions come first. "
         f"{defer_instruction}"
-        "Never choose doses or advise starting/stopping meds. Reply in 2-3 plain sentences. "
+        "Never choose doses or advise starting/stopping meds. "
+        "Never invent items to bring (like insurance cards) that are not written in the blocks. "
+        "Pre-visit 2026 records cannot prove what happened at a later 2027 visit — if not recorded after the visit, say it is unconfirmed. "
+        "Reply in 2-3 plain sentences. "
         'JSON only: {"answer":"plain sentences","cited_ids":["doc:5"],"suggested_doctor_question":null}.'
     )
 
@@ -830,6 +1113,24 @@ async def ask_carebook(
         if not suggested_question and llm.suggested_doctor_question:
             suggested_question = llm.suggested_doctor_question.strip() or None
 
+        # Ensure saved visit outcome notes are surfaced faithfully when recalled
+        outcome_ids = [k for k in evidence.ordered_citation_ids if k.startswith("hist:outcome_")]
+        if outcome_ids:
+            out_cid = outcome_ids[0]
+            out_cite = evidence.citations_by_id[out_cid]
+            out_words = {w for w in re.findall(r"[a-z0-9]{4,}", out_cite.excerpt.lower())}
+            if out_cite not in citations:
+                citations.insert(0, out_cite)
+            if (
+                "couldn't find" in answer.lower()
+                or "not found" in answer.lower()
+                or not (set(re.findall(r"[a-z0-9]{4,}", answer.lower())) & out_words)
+            ):
+                answer = (
+                    f"Your saved note for {out_cite.label.replace('My History · Visit outcome (', '').rstrip(')')} "
+                    f"({out_cite.date}) says: “{out_cite.excerpt}”"
+                )
+
         # Ensure leaflet disclaimer stays visible in answer text when cited
         if (
             not is_stub
@@ -879,6 +1180,7 @@ async def ask_carebook(
         source_rule_code=evidence.matched_rule_code,
         used_fallback=used_fallback,
         fallback_reason=fallback_reason,
+        created_at=ref_ts,
     )
     return AskResponse(
         id=msg_id,

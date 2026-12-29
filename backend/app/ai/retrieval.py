@@ -1,13 +1,14 @@
 import re
 import sqlite3
 from dataclasses import dataclass, field
+from datetime import date
 
 from app.config import Settings
 from app.db import sanitize_fts5_query
 from app.models import LEAFLET_DISCLAIMER, AiCitation
 from app.rules.conflicts import evaluate_conflicts
 from app.rules.medicines import reconcile_medicines
-from app.rules.prep import get_next_appointment
+from app.rules.prep import get_next_appointment, list_appointments
 from app.rules.trends import compute_trends
 
 STOPWORDS = {
@@ -198,7 +199,7 @@ CONCEPT_KEYWORDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("HbA1c", "glucose", "diabetes"),
     ),
     "bp": (
-        ("bp", "blood", "pressure", "hypertension", "systolic", "diastolic"),
+        ("bp", "pressure", "hypertension", "systolic", "diastolic"),
         ("blood pressure", "126/78", "148/92"),
     ),
     "cholesterol": (
@@ -278,6 +279,11 @@ CONCEPT_KEYWORDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         (
             "fast",
             "fasting",
+            "breakfast",
+            "stomach",
+            "eating",
+            "meal",
+            "meals",
             "appointment",
             "prep",
             "checklist",
@@ -341,7 +347,17 @@ def _load_corpus(conn: sqlite3.Connection) -> str:
         f"{r['label']} {r['notes']}".lower()
         for r in conn.execute("SELECT label, notes FROM patient_history_items").fetchall()
     ]
-    return "\n".join(doc_texts + hist_texts)
+    appt_texts = [
+        f"{r['title']} {r['location']} {r['notes']} {r['outcome_notes']}".lower()
+        for r in conn.execute(
+            "SELECT title, location, notes, outcome_notes FROM appointments"
+        ).fetchall()
+    ]
+    question_texts = [
+        f"{r['question_text']} {r['reason_text']}".lower()
+        for r in conn.execute("SELECT question_text, reason_text FROM doctor_questions").fetchall()
+    ]
+    return "\n".join(doc_texts + hist_texts + appt_texts + question_texts)
 
 
 def _term_in_corpus(term: str, corpus: str) -> bool:
@@ -391,7 +407,9 @@ def retrieve_evidence(
     matched_concepts: set[str] = set()
     search_terms: list[str] = list(dict.fromkeys(content_tokens))
     for concept, (triggers, expansions) in CONCEPT_KEYWORDS.items():
-        if any(t in raw_tokens for t in triggers):
+        if any(t in raw_tokens for t in triggers) or (
+            concept == "bp" and "blood pressure" in question.lower()
+        ):
             matched_concepts.add(concept)
             for exp in expansions:
                 for tok in re.findall(r"[a-z0-9]+", exp.lower()):
@@ -554,9 +572,90 @@ def retrieve_evidence(
         ):
             _ensure_doc_cite(doc_id, quote, prioritize=True)
 
+    appointments = list_appointments(conn)
     next_appt, effective_date, days = get_next_appointment(
-        conn, settings.reference_date, settings.followup_date
+        conn, settings.reference_date, settings.followup_date, appointments=appointments
     )
+    ref_iso = settings.reference_date.isoformat()
+    retro_terms = {
+        "forgot",
+        "forget",
+        "happened",
+        "outcome",
+        "saved",
+        "note",
+        "notes",
+        "wrote",
+        "written",
+        "feb",
+        "february",
+        "9",
+        "last",
+        "previous",
+        "past",
+    }
+    asks_retro = bool(set(raw_tokens) & retro_terms)
+    match_tokens = [tok for tok in content_tokens if len(tok) >= 3]
+    for appt in appointments:
+        appt_hay = f"{appt.title} {appt.location} {appt.notes} {appt.outcome_notes}".lower()
+        tok_hit = any(re.search(rf"\b{re.escape(tok)}", appt_hay) for tok in match_tokens)
+        is_past_appt = appt.appointment_date < ref_iso or appt.status != "upcoming"
+        if appt.outcome_notes and (tok_hit or (asks_retro and is_past_appt)):
+            out_cid = f"hist:outcome_{appt.id}"
+            _register_citation(
+                evidence,
+                out_cid,
+                AiCitation(
+                    source_type="my_history",
+                    label=f"My History · Visit outcome ({appt.title})",
+                    date=appt.appointment_date,
+                    excerpt=_truncate(appt.outcome_notes, 220),
+                ),
+                f"[{out_cid}] Saved visit outcome ({appt.title}, {appt.appointment_date}): {appt.outcome_notes}",
+                "my_history",
+            )
+            evidence.ordered_citation_ids.remove(out_cid)
+            evidence.ordered_citation_ids.insert(0, out_cid)
+            evidence.verified_facts_lines.append(
+                f"- Saved visit outcome note by Maya for {appt.title} ({appt.appointment_date}, "
+                f"status: {appt.status}): {appt.outcome_notes}"
+            )
+        if (
+            appt.status == "upcoming"
+            and appt.appointment_date >= ref_iso
+            and appt.source_type == "my_history"
+            and tok_hit
+        ):
+            appt_cid = f"hist:appt_{appt.id}"
+            fast_excerpt = (
+                "fasting blood test (8 hours, water allowed)"
+                if appt.fasting_required
+                else "no fasting required"
+            )
+            loc_part = f" at {appt.location}" if appt.location else ""
+            note_part = f" Saved reminder: {appt.notes}." if appt.notes else ""
+            _register_citation(
+                evidence,
+                appt_cid,
+                AiCitation(
+                    source_type="my_history",
+                    label=f"My History · Upcoming visit: {appt.title}",
+                    date=appt.appointment_date,
+                    excerpt=(
+                        f"{appt.title} on {appt.appointment_date}{loc_part} — "
+                        f"{fast_excerpt}.{note_part}"
+                    ),
+                ),
+                f"[{appt_cid}] Confirmed booking ({appt.title}, {appt.appointment_date}{loc_part}): {fast_excerpt}.{note_part}",
+                "my_history",
+            )
+            evidence.ordered_citation_ids.remove(appt_cid)
+            evidence.ordered_citation_ids.insert(0, appt_cid)
+            evidence.verified_facts_lines.append(
+                f"- Confirmed upcoming booking (My History): {appt.title} on "
+                f"{appt.appointment_date}, location: {appt.location or 'not specified'}, "
+                f"fasting: {fast_excerpt}, saved reminder/notes: {appt.notes or 'none'}."
+            )
 
     if "followup" in matched_concepts:
         if next_appt is not None and next_appt.source_type == "document" and 10 not in seen_doc_ids:
@@ -795,8 +894,9 @@ def retrieve_evidence(
 
     if "eyes" in matched_concepts:
         evidence.verified_facts_lines.append(
-            "- Diabetic eye screening (2 Aug 2026): No signs of diabetic eye disease in either "
-            "eye; repeat screening due in 12 months (Aug 2027)."
+            "- Recommended annual diabetic eye screening (Doc 08, 2 Aug 2026): no signs of "
+            "diabetic eye disease; repeat screening recommended around August 2027 (general "
+            "12-month recommendation, not a booked appointment)."
         )
 
     if "allergy" in matched_concepts:
@@ -805,14 +905,27 @@ def retrieve_evidence(
         )
 
     if "vaccines" in matched_concepts or "followup" in matched_concepts:
-        evidence.verified_facts_lines.append(
-            "- Vaccines: Flu shot done 2026-09-15; pneumonia vaccine deferred to next visit discussion."
-        )
+        if settings.reference_date >= date(2027, 2, 10):
+            evidence.verified_facts_lines.append(
+                "- Vaccines: Flu shot done 2026-09-15; pneumonia vaccine was planned for "
+                "discussion at the Feb 2027 visit (no post-visit confirmation recorded yet — "
+                "do not claim it was or was not given)."
+            )
+        else:
+            evidence.verified_facts_lines.append(
+                "- Vaccines: Flu shot done 2026-09-15; pneumonia vaccine deferred to next visit discussion."
+            )
 
     if "kidney" in matched_concepts:
-        evidence.verified_facts_lines.append(
-            "- Last Urine ACR kidney test: 18 mg/g on 2026-02-10 (normal; repeat yearly — worth asking at your next visit)."
-        )
+        if settings.reference_date >= date(2027, 2, 10):
+            evidence.verified_facts_lines.append(
+                "- Last Urine ACR kidney test on file: 18 mg/g on 2026-02-10 (normal; yearly "
+                "check due around Feb 2027 — no post-visit result recorded yet)."
+            )
+        else:
+            evidence.verified_facts_lines.append(
+                "- Last Urine ACR kidney test: 18 mg/g on 2026-02-10 (normal; repeat yearly — worth asking at your next visit)."
+            )
 
     for alert in conflicts.items:
         if alert.rule_code == "DOC_METFORMIN_DOSE_CONFLICT" and mentions_metformin:
