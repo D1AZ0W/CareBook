@@ -12,7 +12,7 @@ REPO_ROOT = BACKEND_ROOT.parent
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=BACKEND_ROOT / ".env", extra="ignore")
 
     reference_date: date = Field(default=date(2026, 12, 28), alias="REFERENCE_DATE")
     followup_date: date = Field(default=date(2027, 2, 9), alias="FOLLOWUP_DATE")
@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://127.0.0.1:5173", "http://127.0.0.1:8000"]
     )
+    allowed_hosts: list[str] = Field(default_factory=lambda: ["127.0.0.1"])
 
 
 @lru_cache

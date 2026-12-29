@@ -58,7 +58,7 @@ async def local_api(request: Request, call_next) -> Response:
     return response
 
 
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
 app.include_router(health.router)
 app.include_router(story.router)
 app.include_router(documents.router)
