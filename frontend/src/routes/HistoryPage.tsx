@@ -502,6 +502,15 @@ export function HistoryPage() {
   const [showOldStrips, setShowOldStrips] = useState(false);
   const [showHospitalVaccines, setShowHospitalVaccines] = useState(false);
 
+  useEffect(() => {
+    if (!search.add) return;
+    setAddDrawerOpen(true);
+    navigate({
+      search: { tab: activeTab, filter: search.filter },
+      replace: true,
+    });
+  }, [search.add, search.filter, activeTab, navigate]);
+
   const conflicts = conflictsQuery.data?.items ?? historyQuery.data?.conflicts.items ?? [];
   const safetyConflicts = conflicts.filter((c) => c.category !== 'preventive');
   const urgentChecks = safetyConflicts.filter((c) => c.severity === 'urgent');

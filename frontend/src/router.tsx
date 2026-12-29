@@ -50,13 +50,15 @@ const historyRoute = createRoute({
   validateSearch: (search: Record<string, unknown>): {
     tab: 'medicines' | 'history';
     filter?: HistoryFilterKey;
+    add?: boolean;
   } => {
     const tab = search.tab === 'history' ? 'history' : 'medicines';
     const rawFilter = typeof search.filter === 'string' ? search.filter : '';
     const filter = VALID_HISTORY_FILTERS.has(rawFilter)
       ? (rawFilter as HistoryFilterKey)
       : undefined;
-    return filter ? { tab, filter } : { tab };
+    const add = search.add === true || search.add === 'true' || search.add === '1';
+    return { tab, ...(filter ? { filter } : {}), ...(add ? { add: true } : {}) };
   },
   component: HistoryPage,
 });

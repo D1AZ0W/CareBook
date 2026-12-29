@@ -101,6 +101,7 @@ export function VisitScheduleCard({
       : formMode;
 
   function openCreateAppointment() {
+    setOutcomeEditingId(null);
     setFormMode({ mode: 'create' });
     setApptTitle('');
     setApptDate(prep.next_appointment ? prep.followup_date : prep.reference_date);
@@ -110,6 +111,7 @@ export function VisitScheduleCard({
   }
 
   function openOutcomeEditor(appt: AppointmentOut) {
+    setFormMode(null);
     setOutcomeEditingId(appt.id);
     setOutcomeStatus(appt.status);
     setOutcomeNotes(appt.outcome_notes ?? '');
@@ -137,6 +139,7 @@ export function VisitScheduleCard({
   const unansweredCount = prep.questions.filter((q) => !q.is_checked).length;
 
   function openEditAppointment(appt: AppointmentOut) {
+    setOutcomeEditingId(null);
     setFormMode({ mode: 'edit', appointment: appt });
     setApptTitle(appt.title);
     setApptDate(appt.appointment_date);
@@ -375,7 +378,7 @@ export function VisitScheduleCard({
             <div className="flex flex-wrap gap-2">
               <Link
                 to="/history"
-                search={{ tab: 'history', filter: 'strips' }}
+                search={{ tab: 'history', filter: 'strips', add: true }}
                 className="pressable inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border-soft bg-paper px-3 py-1.5 text-sm font-medium text-ink hover:bg-mint-tint"
               >
                 <Pill className="h-4 w-4 text-teal-brand" aria-hidden="true" />
@@ -383,7 +386,7 @@ export function VisitScheduleCard({
               </Link>
               <Link
                 to="/history"
-                search={{ tab: 'history', filter: 'bp' }}
+                search={{ tab: 'history', filter: 'bp', add: true }}
                 className="pressable inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border-soft bg-paper px-3 py-1.5 text-sm font-medium text-ink hover:bg-mint-tint"
               >
                 <Activity className="h-4 w-4 text-teal-brand" aria-hidden="true" />

@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import {
+  CalendarCheck,
   Check,
   ChevronDown,
   ChevronUp,
@@ -106,7 +107,22 @@ function isMedicineRelatedAnswer(answer: ChatMessageOut, question: string): bool
   ) {
     return true;
   }
+  const sanitized = `${question} ${answer.content}`.replace(/general medicine/gi, '');
   return /\b(medicine|medicines|strip|strips|metformin|losartan|atorvastatin|amlodipine|azithromycin|dose)\b/i.test(
+    sanitized
+  );
+}
+
+function isVisitRelatedAnswer(answer: ChatMessageOut, question: string): boolean {
+  if (
+    answer.citations.some(
+      (c) =>
+        /upcoming visit|previous visit|visit outcome|rescheduled visit/i.test(c.label)
+    )
+  ) {
+    return true;
+  }
+  return /\b(appointment|next visit|visit prep|fasting|skip breakfast|empty stomach|coming up)\b/i.test(
     `${question} ${answer.content}`
   );
 }
@@ -237,6 +253,8 @@ export function AskPage() {
     const added = isAlreadyInQuestions(answer);
     const modeBadge = getModeBadge(answer, ollamaReady);
     const showMedsLink = isMedicineRelatedAnswer(answer, question);
+    const showVisitLink = isVisitRelatedAnswer(answer, question);
+    const noUpcoming = answer.content.toLowerCase().includes('do not have an upcoming appointment');
 
     return (
       <div className="space-y-3">
@@ -286,7 +304,7 @@ export function AskPage() {
           </div>
         ) : null}
 
-        {answer.suggested_doctor_question || showMedsLink ? (
+        {answer.suggested_doctor_question || showMedsLink || showVisitLink ? (
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
             {answer.suggested_doctor_question ? (
               added ? (
@@ -305,6 +323,15 @@ export function AskPage() {
                   Add to visit questions
                 </button>
               )
+            ) : null}
+            {showVisitLink ? (
+              <Link
+                to="/prep"
+                className="pressable inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-teal-brand/25 bg-paper-surface px-3.5 py-2 text-sm font-semibold text-teal-brand hover:bg-mint-tint"
+              >
+                <CalendarCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {noUpcoming ? 'Add next appointment' : 'Open Visit Prep'}
+              </Link>
             ) : null}
             {showMedsLink ? (
               <Link
