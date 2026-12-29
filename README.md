@@ -2,6 +2,8 @@
 
 An offline, single-patient portal for Maya Example. The ten supplied PDFs are synthetic. This demo has no user authentication and is intended for a trusted laptop only.
 
+[One-page project statement](PROJECT_STATEMENT.pdf) · [Recording script](DEMO_SCRIPT.md)
+
 ## Prepare once
 
 Use Linux with Bash 5, curl, uv, Python 3.12, Node.js 22.12 or newer, pnpm and Ollama. From the repository root, prepare the dependencies while connected.
@@ -12,7 +14,7 @@ Use Linux with Bash 5, curl, uv, Python 3.12, Node.js 22.12 or newer, pnpm and O
 ollama pull qwen2.5:3b
 ```
 
-If Ollama is not already running, start `ollama serve` in a separate terminal before pulling the model. Keep Ollama bound to its default loopback address. Only the model files and package dependencies need downloading.
+If Ollama is not already running, start `ollama serve` in a separate terminal before pulling the model. Keep Ollama bound to its default loopback address. Complete this setup before disconnecting. A fresh checkout may need to download packages even if another copy already runs on the same laptop.
 
 ## Run offline
 
@@ -24,7 +26,7 @@ The launcher requires free ports 8000 and 5173 and never stops an existing serve
 
 The default reference date is 28 December 2026, 43 days before the February visit. Use About demo to simulate a different date. Reset replaces local demo entries, including personal notes and saved questions. It leaves the source PDFs unchanged.
 
-Try asking which Metformin dose is recorded, inspect the conflicting sources, and save the question for the doctor. Add a personal history entry and compare its label with the clinic records. In Visit Prep, review the printable checklist and edit a daughter update before copying it. CareBook does not send messages.
+Try asking which Metformin dose is recorded, inspect the conflicting sources, and find the preloaded question in Visit Prep. Add a personal history entry and compare its label with the clinic records. In Visit Prep, review the printable checklist and edit a daughter update before copying it. CareBook does not send messages.
 
 ## Verify
 
