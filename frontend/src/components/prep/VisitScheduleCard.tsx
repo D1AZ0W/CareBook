@@ -319,7 +319,7 @@ export function VisitScheduleCard({
   return (
     <>
       <header className="print-card space-y-5 rounded-3xl border border-teal-brand/20 bg-mint-tint p-5 sm:p-7">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex flex-col gap-4">
           <div className="min-w-0">
             <p className="inline-flex flex-wrap items-center gap-1.5 text-sm font-semibold text-teal-brand">
               <CalendarCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -398,12 +398,12 @@ export function VisitScheduleCard({
             ) : null}
           </div>
 
-          <div className="no-print flex flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">
+          <div className="no-print flex flex-wrap items-center gap-2 border-t border-teal-brand/15 pt-4">
             {activeAppt && activeIsPast ? (
               <button
                 type="button"
                 onClick={() => openOutcomeEditor(activeAppt)}
-                className="pressable inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-teal-brand/30 bg-paper-surface px-4 py-2 text-sm font-semibold text-teal-brand hover:bg-white"
+                className="pressable inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-teal-brand px-4 py-2 text-sm font-semibold text-white hover:bg-teal-brand-hover"
               >
                 <Pencil className="h-4 w-4" aria-hidden="true" />
                 Record what happened
@@ -455,7 +455,11 @@ export function VisitScheduleCard({
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="pressable inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-brand px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-brand-hover"
+                className={`pressable inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold ${
+                  activeIsPast
+                    ? 'border border-teal-brand/30 bg-paper-surface text-teal-brand hover:bg-white'
+                    : 'bg-teal-brand text-white hover:bg-teal-brand-hover'
+                }`}
               >
                 <Printer className="h-4 w-4" aria-hidden="true" />
                 Print this visit
