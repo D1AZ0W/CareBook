@@ -1,13 +1,11 @@
 import json
 import re
-from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel, ValidationError
 
 from app.models import OllamaStatus
 
-_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNORECASE)
 
 
@@ -20,9 +18,8 @@ class OllamaFormatError(OllamaUnavailableError):
 
 
 def _ensure_local_url(base_url: str) -> str:
-    parsed = urlparse(base_url)
-    if parsed.scheme not in {"http", "https"} or parsed.hostname not in _LOCAL_HOSTS:
-        raise OllamaUnavailableError("Only local Ollama URLs (127.0.0.1 / localhost) are allowed.")
+    if base_url.rstrip("/") != "http://127.0.0.1:11434":
+        raise OllamaUnavailableError("Only the local Ollama service is allowed.")
     return base_url.rstrip("/")
 
 
@@ -46,7 +43,7 @@ def _strip_json_fences(raw: str) -> str:
 async def probe_ollama(base_url: str, model: str, timeout: float = 1.0) -> OllamaStatus:
     try:
         clean_url = _ensure_local_url(base_url)
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(trust_env=False, timeout=timeout) as client:
             resp = await client.get(f"{clean_url}/api/tags")
         if resp.status_code == 200:
             payload = resp.json()
@@ -86,7 +83,7 @@ async def chat_json[T: BaseModel](
     ]
     client_timeout = httpx.Timeout(timeout, connect=3.0)
 
-    async with httpx.AsyncClient(timeout=client_timeout) as client:
+    async with httpx.AsyncClient(trust_env=False, timeout=client_timeout) as client:
         for attempt in range(2):
             body = {
                 "model": model,

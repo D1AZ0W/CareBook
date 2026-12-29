@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from '@tanstack/react-router';
 import {
   Activity,
@@ -58,6 +58,18 @@ export function VisitScheduleCard({
   const [outcomeStatus, setOutcomeStatus] = useState<AppointmentStatus>('completed');
   const [outcomeNotes, setOutcomeNotes] = useState('');
   const [pendingRemoveAppt, setPendingRemoveAppt] = useState<AppointmentOut | null>(null);
+
+  const removeDialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = removeDialog.current;
+    if (!dialog || !pendingRemoveAppt) return;
+    const opener = document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, [pendingRemoveAppt]);
 
   const appointments = prep.appointments ?? [];
   const isPastAppt = (a: AppointmentOut) =>
@@ -890,21 +902,16 @@ export function VisitScheduleCard({
       ) : null}
 
       {pendingRemoveAppt ? (
-        <div
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
-          role="presentation"
-          onClick={() => setPendingRemoveAppt(null)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setPendingRemoveAppt(null);
+        <dialog
+          ref={removeDialog}
+          aria-labelledby="remove-appt-title"
+          className="no-print m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-3xl bg-paper-surface text-ink shadow-xl backdrop:bg-ink/40"
+          onCancel={() => setPendingRemoveAppt(null)}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setPendingRemoveAppt(null);
           }}
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="remove-appt-title"
-            className="w-full max-w-md space-y-4 rounded-3xl border border-border-soft bg-paper-surface p-6 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="space-y-4 border border-border-soft p-6 [overflow-wrap:anywhere]">
             <div className="space-y-1.5">
               <h2 id="remove-appt-title" className="text-lg font-semibold text-ink">
                 Keep your saved questions?
@@ -955,7 +962,7 @@ export function VisitScheduleCard({
               </button>
             </div>
           </div>
-        </div>
+        </dialog>
       ) : null}
     </>
   );

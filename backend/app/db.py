@@ -317,6 +317,10 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 "ON appointments(status, appointment_date)"
             )
         conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_questions_visit_checked "
+        "ON doctor_questions(appointment_id, is_checked)"
+    )
     if "replaces_id" not in appt_cols:
         conn.execute(
             "ALTER TABLE appointments ADD COLUMN replaces_id INTEGER "

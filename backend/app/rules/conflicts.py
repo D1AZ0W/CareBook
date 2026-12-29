@@ -27,11 +27,8 @@ PENICILLIN_CLASS_TERMS = (
 SEVERITY_RANK = {"urgent": 0, "amber": 1, "info": 2}
 
 
-def _doc_cite(conn: sqlite3.Connection, doc_id: int, quote: str) -> ProvenanceCitation:
-    row = conn.execute(
-        "SELECT id, title, doc_date, provenance_lane, is_general_info FROM documents WHERE id = ?",
-        (doc_id,),
-    ).fetchone()
+def _doc_cite(documents: dict[int, sqlite3.Row], doc_id: int, quote: str) -> ProvenanceCitation:
+    row = documents.get(doc_id)
     if not row:
         return ProvenanceCitation(lane="medical_record", doc_id=doc_id, quote=quote)
     lane = str(row["provenance_lane"])
@@ -89,6 +86,13 @@ def evaluate_conflicts(
     fasting_required: bool = True,
     has_upcoming_visit: bool = True,
 ) -> ConflictsResponse:
+    documents = {
+        row["id"]: row
+        for row in conn.execute(
+            "SELECT id, title, doc_date, provenance_lane, "
+            "CASE WHEN id = 7 THEN raw_text END AS raw_text FROM documents"
+        )
+    }
     existing_rules = {
         str(r["source_rule_code"])
         for r in conn.execute(
@@ -168,17 +172,17 @@ def evaluate_conflicts(
                 "daily, but my July hospital summary wrote 500 mg twice daily."
             ),
             citations=[
-                _doc_cite(conn, 5, str(doc5_met["source_quote"])),
-                _doc_cite(conn, 7, str(doc7_met["source_quote"])),
+                _doc_cite(documents, 5, str(doc5_met["source_quote"])),
+                _doc_cite(documents, 7, str(doc7_met["source_quote"])),
                 _doc_cite(
-                    conn,
+                    documents,
                     10,
                     "Continue all other regular medicines at the doses set on 2026-05-12.",
                 ),
             ],
         )
 
-    doc7_text = conn.execute("SELECT raw_text FROM documents WHERE id = 7").fetchone()
+    doc7_text = documents.get(7)
     doc7_has_atorv = conn.execute(
         "SELECT 1 FROM medication_events WHERE document_id = 7 AND lower(medicine_name) = 'atorvastatin'"
     ).fetchone()
@@ -203,9 +207,11 @@ def evaluate_conflicts(
             ),
             citations=[
                 _doc_cite(
-                    conn, 3, "LDL cholesterol 148 mg/dL. Atorvastatin 10 mg once daily, at night."
+                    documents,
+                    3,
+                    "LDL cholesterol 148 mg/dL. Atorvastatin 10 mg once daily, at night.",
                 ),
-                _doc_cite(conn, 7, "Other conditions: Type 2 diabetes. High blood pressure."),
+                _doc_cite(documents, 7, "Other conditions: Type 2 diabetes. High blood pressure."),
             ],
         )
 
@@ -239,7 +245,7 @@ def evaluate_conflicts(
                 ),
                 citations=[
                     _hist_cite(med),
-                    _doc_cite(conn, 5, "Amlodipine — Stopped: Do not take"),
+                    _doc_cite(documents, 5, "Amlodipine — Stopped: Do not take"),
                 ],
             )
 
@@ -260,7 +266,9 @@ def evaluate_conflicts(
                 ),
                 citations=[
                     _hist_cite(med),
-                    _doc_cite(conn, 7, "Azithromycin 500 mg Once daily — For 3 days, then stop"),
+                    _doc_cite(
+                        documents, 7, "Azithromycin 500 mg Once daily — For 3 days, then stop"
+                    ),
                 ],
             )
 
@@ -284,7 +292,7 @@ def evaluate_conflicts(
                     citations=[
                         _hist_cite(med),
                         _doc_cite(
-                            conn, 10, "Atorvastatin increased to 20 mg once daily, at night."
+                            documents, 10, "Atorvastatin increased to 20 mg once daily, at night."
                         ),
                     ],
                 )
@@ -311,10 +319,10 @@ def evaluate_conflicts(
                     citations=[
                         _hist_cite(med),
                         _doc_cite(
-                            conn, 5, "Metformin — Increased: 1000 mg twice daily, with meals"
+                            documents, 5, "Metformin — Increased: 1000 mg twice daily, with meals"
                         ),
                         _doc_cite(
-                            conn,
+                            documents,
                             7,
                             "Regular medicines (as told by the patient, not checked against records): "
                             "Metformin 500 mg twice daily",
@@ -340,7 +348,7 @@ def evaluate_conflicts(
                     f"I saw '{med['label']}' listed in my medicines, and I have a Penicillin allergy — "
                     "is this safe for me?"
                 ),
-                citations=[_hist_cite(med), _doc_cite(conn, 1, "Penicillin (skin rash).")],
+                citations=[_hist_cite(med), _doc_cite(documents, 1, "Penicillin (skin rash).")],
             )
 
     missing_meds: list[str] = []
@@ -365,7 +373,7 @@ def evaluate_conflicts(
             suggested_question=f"Can we review whether I should still be taking {joined}?",
             citations=[
                 _doc_cite(
-                    conn,
+                    documents,
                     10,
                     "Atorvastatin increased to 20 mg once daily, at night. Continue all other "
                     "regular medicines at the doses set on 2026-05-12.",
@@ -392,7 +400,7 @@ def evaluate_conflicts(
             ),
             patient_action="Add Penicillin back to My History so your allergy stays visible to every doctor.",
             suggested_question="Can we confirm my Penicillin allergy (skin rash) is flagged across all records?",
-            citations=[_doc_cite(conn, 1, "Penicillin (skin rash).")],
+            citations=[_doc_cite(documents, 1, "Penicillin (skin rash).")],
         )
 
     # Rule 9 & 10: Symptom safety watches
@@ -426,7 +434,7 @@ def evaluate_conflicts(
                 citations=[
                     _hist_cite(sym),
                     _doc_cite(
-                        conn,
+                        documents,
                         10,
                         "Atorvastatin increased to 20 mg once daily, at night. Report any muscle "
                         "pain or weakness that has no clear cause.",
@@ -453,7 +461,7 @@ def evaluate_conflicts(
                 citations=[
                     _hist_cite(sym),
                     _doc_cite(
-                        conn,
+                        documents,
                         5,
                         "Contact the clinic if it does not, or if one leg becomes painful or more swollen.",
                     ),
@@ -476,7 +484,7 @@ def evaluate_conflicts(
                 citations=[
                     _hist_cite(sym),
                     _doc_cite(
-                        conn,
+                        documents,
                         5,
                         "Swelling should ease over the next few weeks. Contact the clinic if it does not, "
                         "or if one leg becomes painful or more swollen.",
@@ -502,7 +510,7 @@ def evaluate_conflicts(
                 citations=[
                     _hist_cite(sym),
                     _doc_cite(
-                        conn, 5, "Stand up slowly at first, as losartan can cause dizziness."
+                        documents, 5, "Stand up slowly at first, as losartan can cause dizziness."
                     ),
                 ],
             )
@@ -532,7 +540,7 @@ def evaluate_conflicts(
                 citations=[
                     _hist_cite(sym),
                     _doc_cite(
-                        conn,
+                        documents,
                         8,
                         "Seek help sooner for sudden loss of vision, new floaters or flashes of light.",
                     ),
@@ -556,7 +564,7 @@ def evaluate_conflicts(
                 citations=[
                     _hist_cite(sym),
                     _doc_cite(
-                        conn,
+                        documents,
                         4,
                         "Check both feet every day for cuts, blisters or redness. Tell the clinic "
                         "about any wound that is not healing.",
@@ -594,7 +602,7 @@ def evaluate_conflicts(
                 citations=[
                     _hist_cite(sym),
                     _doc_cite(
-                        conn,
+                        documents,
                         7,
                         "Come back urgently if: You have trouble breathing, chest pain, confusion, "
                         "or a fever that returns.",
@@ -622,7 +630,7 @@ def evaluate_conflicts(
                 citations=[
                     _hist_cite(sym),
                     _doc_cite(
-                        conn,
+                        documents,
                         4,
                         "Shaking, sweating and confusion can be signs of low blood sugar. Take "
                         "something sugary and get medical help if you do not feel better.",
@@ -660,7 +668,7 @@ def evaluate_conflicts(
                     f"My home blood pressure was {sys_num}/{dia_num} mmHg compared with 126/78 in "
                     "November — should we review my readings?"
                 ),
-                citations=[_hist_cite(bp), _doc_cite(conn, 10, "Blood pressure: 126/78 mmHg")],
+                citations=[_hist_cite(bp), _doc_cite(documents, 10, "Blood pressure: 126/78 mmHg")],
             )
             break
         if sys_num < 95 or dia_num < 60:
@@ -681,7 +689,7 @@ def evaluate_conflicts(
                 citations=[
                     _hist_cite(bp),
                     _doc_cite(
-                        conn, 5, "Stand up slowly at first, as losartan can cause dizziness."
+                        documents, 5, "Stand up slowly at first, as losartan can cause dizziness."
                     ),
                 ],
             )
@@ -747,7 +755,7 @@ def evaluate_conflicts(
         suggested_question=None,
         citations=[
             _doc_cite(
-                conn,
+                documents,
                 10,
                 "Next visit 2027-02-09, with a fasting blood test. Do not eat for 8 hours before "
                 "the test. Water is allowed.",
@@ -768,11 +776,11 @@ def evaluate_conflicts(
         suggested_question="Should I get the pneumonia vaccine at this visit?",
         citations=[
             _doc_cite(
-                conn,
+                documents,
                 9,
                 "Pneumonia vaccine was mentioned but not given. To be discussed with her doctor.",
             ),
-            _doc_cite(conn, 10, "Pneumonia vaccine to be discussed at that visit."),
+            _doc_cite(documents, 10, "Pneumonia vaccine to be discussed at that visit."),
         ],
     )
 
@@ -809,8 +817,8 @@ def evaluate_conflicts(
                     "at my next visit?"
                 ),
                 citations=[
-                    _doc_cite(conn, 2, str(acr_row["source_quote"])),
-                    _doc_cite(conn, 4, "Kidneys (blood and urine) — Once a year"),
+                    _doc_cite(documents, 2, str(acr_row["source_quote"])),
+                    _doc_cite(documents, 4, "Kidneys (blood and urine) — Once a year"),
                 ],
             )
 

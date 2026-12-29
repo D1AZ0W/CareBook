@@ -432,6 +432,8 @@ export function AskPage() {
           </label>
           <input
             id="ask-input"
+            name="question"
+            maxLength={2000}
             type="text"
             enterKeyHint="send"
             autoComplete="off"

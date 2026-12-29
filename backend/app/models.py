@@ -527,9 +527,9 @@ class AiCitation(BaseModel):
 
 
 class AskRequest(BaseModel):
-    question: NonEmptyStr
+    question: NonEmptyStr = Field(max_length=2000)
     focus_doc_id: int | None = None
-    session_id: str = "default"
+    session_id: str = Field(default="default", max_length=64)
 
 
 class AskResponse(BaseModel):

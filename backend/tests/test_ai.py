@@ -1356,3 +1356,28 @@ def test_live_dates_override_document_focus_and_earlier_bookings(client, monkeyp
     ).json()
     assert "9 Feb 2027" in moved["answer"]
     assert "24 Feb 2027" in moved["answer"]
+
+
+def test_ollama_uses_only_direct_loopback(monkeypatch):
+    import asyncio
+
+    for url in ("http://127.0.0.1:8000", "http://localhost:11434", "http://127.0.0.1:11434/path"):
+        with pytest.raises(OllamaUnavailableError):
+            ollama_client._ensure_local_url(url)
+
+    def offline_client(*, trust_env, timeout):
+        assert trust_env is False
+        raise OllamaUnavailableError("Offline")
+
+    monkeypatch.setattr(ollama_client.httpx, "AsyncClient", offline_client)
+    local = "http://127.0.0.1:11434"
+    assert not asyncio.run(ollama_client.probe_ollama(local, "test")).reachable
+    with pytest.raises(OllamaUnavailableError):
+        asyncio.run(
+            ollama_client.chat_json(local, "test", system="", user="", schema_model=OllamaStatus)
+        )
+
+
+def test_ask_limits_before_retrieval(client):
+    for payload in ({"question": "x" * 2001}, {"question": "Hello", "session_id": "x" * 65}):
+        assert client.post("/api/v1/ai/ask", json=payload).status_code == 422

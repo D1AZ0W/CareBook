@@ -581,3 +581,26 @@ def test_delete_replacement_appointment_question_actions(client) -> None:
     assert del3.json()["preserved_questions"] == 0
     assert client.get("/api/v1/prep").json()["questions"] == []
     assert client.get(f"/api/v1/prep?appointment_id={feb_id}").json()["questions"] == []
+
+
+def test_local_api_boundary(client):
+    assert client.get("/docs").status_code == client.get("/redoc").status_code == 404
+    assert client.get("/openapi.json").status_code == 200
+    path = "/api/v1/story"
+    assert client.get(path).headers["cache-control"] == "no-store"
+    assert client.get(path, headers={"Host": "other.invalid"}).status_code == 400
+    for origin in ["null", "https://other.invalid", "http://127.0.0.1:9000"]:
+        assert client.post("/api/v1/demo/reset", headers={"Origin": origin}).status_code == 403
+    assert (
+        client.post("/api/v1/demo/reset", headers={"Origin": "http://127.0.0.1:5173"}).status_code
+        == 200
+    )
+
+
+def test_unanswered_question_lookup_uses_index(seeded_conn):
+    plan = seeded_conn.execute(
+        "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM doctor_questions "
+        "WHERE appointment_id = ? AND is_checked = 0",
+        (1,),
+    )
+    assert any("idx_questions_visit_checked" in row["detail"] for row in plan)

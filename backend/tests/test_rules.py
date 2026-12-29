@@ -217,3 +217,11 @@ def test_home_bp_watch_and_reference_date_shift(seeded_conn) -> None:
         m for m in compute_trends(seeded_conn, date(2026, 12, 28)).metrics if m.metric_key == "bp"
     )
     assert [n.value_text for n in bp_trend.inpatient_notes] == ["118/74", "128/80"]
+
+
+def test_conflict_citations_share_one_document_lookup(seeded_conn):
+    statements = []
+    seeded_conn.set_trace_callback(statements.append)
+    evaluate_conflicts(seeded_conn, date(2026, 12, 28), date(2027, 2, 9))
+    seeded_conn.set_trace_callback(None)
+    assert sum("FROM documents" in sql for sql in statements) == 1
