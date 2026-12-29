@@ -7,6 +7,7 @@ import {
   ChevronRight,
   FileText,
   HeartPulse,
+  Info,
   MessageCircleQuestion,
   Pill,
   RotateCcw,
@@ -14,6 +15,7 @@ import {
   ShieldCheck,
   Sparkles,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { getOllamaStatusLabel, isOllamaReady } from '@/api/aiHooks';
 import {
@@ -49,9 +51,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { notify } = useToast();
   const { openChecks } = useLiveChecks();
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
 
   const ollamaReady = isOllamaReady(healthQuery.data?.ollama);
   const ollamaLabel = getOllamaStatusLabel(healthQuery.data?.ollama);
+  const ollamaModel = healthQuery.data?.ollama.model;
 
   const recordAllergies = storyQuery.data?.allergies ?? [];
   const activeHistoryAllergies = storyQuery.data?.my_history_allergies ?? [];
@@ -92,9 +96,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const safetyConflicts = (conflictsQuery.data?.items ?? []).filter(
     (c) => c.category !== 'preventive'
   );
-  const checksCount = safetyConflicts.length;
-  const hasUrgent = safetyConflicts.some((c) => c.severity === 'urgent');
-  const hasAmber = safetyConflicts.some((c) => c.severity === 'amber');
+  const actionableConflicts = safetyConflicts.filter(
+    (c) => c.severity === 'urgent' || c.severity === 'amber'
+  );
+  const infoNotesCount = safetyConflicts.filter((c) => c.severity === 'info').length;
+  const checksCount = actionableConflicts.length;
+  const hasUrgent = actionableConflicts.some((c) => c.severity === 'urgent');
+  const hasAmber = actionableConflicts.some((c) => c.severity === 'amber');
   const questionsCount = prepQuery.data?.questions.length ?? 0;
   const nextVisitDate = prepQuery.data?.followup_date ?? storyQuery.data?.followup_date ?? null;
   const nextVisitShort = nextVisitDate ? formatShortDayMonth(nextVisitDate) : null;
@@ -113,13 +121,16 @@ export function AppShell({ children }: { children: ReactNode }) {
       : 'Next visit loading';
 
   useEffect(() => {
-    if (!confirmOpen) return;
+    if (!confirmOpen && !infoOpen) return;
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') setConfirmOpen(false);
+      if (e.key === 'Escape') {
+        setConfirmOpen(false);
+        setInfoOpen(false);
+      }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmOpen]);
+  }, [confirmOpen, infoOpen]);
 
   function isActive(to: string): boolean {
     if (to === '/') return pathname === '/';
@@ -148,7 +159,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       : 'bg-teal-brand/15 text-teal-brand';
 
   return (
-    <div className="min-h-dvh bg-paper text-ink lg:flex">
+    <div className="min-h-dvh overflow-x-clip bg-paper text-ink lg:flex">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-xl focus:bg-teal-brand focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
@@ -255,14 +266,28 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span className="truncate">{ollamaLabel}</span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setConfirmOpen(true)}
-            className="pressable mx-auto flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-muted/80 hover:text-ink hover:underline"
-          >
-            <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            Reset demo data
-          </button>
+          <div className="flex items-center justify-center gap-3 text-xs text-muted/85">
+            <button
+              type="button"
+              onClick={() => setInfoOpen(true)}
+              className="pressable inline-flex min-h-9 items-center gap-1 rounded-lg px-2 py-1 font-medium hover:text-ink hover:underline"
+            >
+              <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              About demo
+            </button>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => setConfirmOpen(true)}
+              className="pressable inline-flex min-h-9 items-center gap-1 rounded-lg px-2 py-1 font-medium hover:text-ink hover:underline"
+            >
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Reset
+            </button>
+          </div>
+          <p className="text-center text-[11px] text-muted/75">
+            Local single-patient demo · stays on this device
+          </p>
         </div>
       </aside>
 
@@ -271,14 +296,14 @@ export function AppShell({ children }: { children: ReactNode }) {
         {/* Desktop Top Utility Bar */}
         <header className="no-print sticky top-0 z-30 hidden items-center justify-between border-b border-border-soft/80 bg-paper/95 px-10 py-2.5 backdrop-blur-sm lg:flex">
           <p className="tabular-nums text-xs font-medium text-muted">
-            Maya Example · SV-0001 · {countdownSummary}
+            Maya Example · {countdownSummary}
           </p>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={openChecks}
-              aria-label={`Open live checks (${checksCount})`}
-              className={`pressable inline-flex min-h-10 items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-semibold ${checksPillStyle}`}
+              aria-label={`Open live checks (${checksCount} to check${infoNotesCount > 0 ? `, ${infoNotesCount} note` : ''})`}
+              className={`pressable inline-flex min-h-10 items-center gap-2 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm font-semibold ${checksPillStyle}`}
             >
               <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>Checks</span>
@@ -290,7 +315,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </button>
             <Link
               to="/prep"
-              className="pressable inline-flex min-h-10 items-center gap-2 rounded-full border border-teal-brand/25 bg-mint-tint px-3.5 py-1.5 text-sm font-semibold text-teal-brand hover:bg-teal-brand/10"
+              className="pressable inline-flex min-h-10 items-center gap-2 whitespace-nowrap rounded-full border border-teal-brand/25 bg-mint-tint px-3.5 py-1.5 text-sm font-semibold text-teal-brand hover:bg-teal-brand/10"
             >
               <CalendarCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{nextVisitShort ? `Next visit · ${nextVisitShort}` : 'Next visit'}</span>
@@ -302,22 +327,22 @@ export function AppShell({ children }: { children: ReactNode }) {
         </header>
 
         {/* Mobile Sticky Header */}
-        <header className="no-print sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-border-soft bg-paper-surface/95 px-3 py-2 backdrop-blur-sm lg:hidden">
+        <header className="no-print sticky top-0 z-30 flex items-center justify-between gap-1.5 border-b border-border-soft bg-paper-surface/95 px-2.5 py-2 backdrop-blur-sm lg:hidden">
           <Link to="/" className="pressable inline-flex shrink-0 items-center" translate="no">
             <img
-              src="/carebook-logo.svg"
+              src="/favicon.svg"
               alt="CareBook"
-              width={140}
-              height={30}
-              className="h-7.5 w-auto"
+              width={28}
+              height={28}
+              className="h-7 w-7 shrink-0"
             />
           </Link>
-          <div className="flex items-center gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
             <button
               type="button"
               onClick={openChecks}
-              aria-label={`Open live checks (${checksCount})`}
-              className={`pressable inline-flex min-h-10 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold ${checksPillStyle}`}
+              aria-label={`Open live checks (${checksCount} to check)`}
+              className={`pressable inline-flex min-h-9 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-semibold ${checksPillStyle}`}
             >
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>Checks</span>
@@ -334,7 +359,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   ? `Next visit ${nextVisitShort}, ${questionsCount} questions`
                   : `Next visit, ${questionsCount} questions`
               }
-              className="pressable inline-flex min-h-10 items-center gap-1 rounded-full border border-teal-brand/25 bg-mint-tint px-2.5 py-1 text-xs font-semibold text-teal-brand"
+              className="pressable inline-flex min-h-9 items-center gap-1 whitespace-nowrap rounded-full border border-teal-brand/25 bg-mint-tint px-2.5 py-1 text-xs font-semibold text-teal-brand"
             >
               <CalendarCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{nextVisitShort ?? 'Visit'}</span>
@@ -344,11 +369,11 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Link>
             <button
               type="button"
-              onClick={() => setConfirmOpen(true)}
-              aria-label="Reset demo data"
-              className="pressable inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border-soft bg-paper text-ink hover:bg-mint-tint"
+              onClick={() => setInfoOpen(true)}
+              aria-label="About demo and reset options"
+              className="pressable inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border-soft bg-paper text-muted hover:bg-mint-tint hover:text-ink"
             >
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              <Info className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         </header>
@@ -371,7 +396,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             const active = isActive(to);
             const shortLabel =
               label === 'Meds & History'
-                ? 'History'
+                ? 'Meds'
                 : label === 'Ask CareBook'
                   ? 'Ask'
                   : label === 'Visit Prep'
@@ -393,6 +418,83 @@ export function AppShell({ children }: { children: ReactNode }) {
           })}
         </div>
       </nav>
+
+      {/* About & Shared-Demo Dialog */}
+      {infoOpen ? (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="info-dialog-title"
+        >
+          <button
+            type="button"
+            aria-label="Close about dialog"
+            onClick={() => setInfoOpen(false)}
+            className="drawer-backdrop fixed inset-0 bg-ink/40"
+          />
+          <div className="relative z-10 w-full max-w-md space-y-4 rounded-2xl border border-border-soft bg-paper-surface p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-2">
+              <h2 id="info-dialog-title" className="text-lg font-semibold text-ink">
+                About this CareBook demo
+              </h2>
+              <button
+                type="button"
+                onClick={() => setInfoOpen(false)}
+                aria-label="Close"
+                className="pressable inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border-soft bg-paper text-muted hover:text-ink"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <p className="text-sm leading-relaxed text-ink/85">
+              This is a local, single-patient offline demo for Maya Example. All notes and chats
+              are stored in one shared database on this computer — do not enter real personal
+              medical details.
+            </p>
+            <dl className="space-y-1.5 rounded-xl border border-border-soft bg-paper p-3 text-xs text-muted">
+              <div className="flex justify-between gap-2">
+                <dt>Patient reference</dt>
+                <dd className="tabular-nums font-medium text-ink">
+                  {storyQuery.data?.patient.patient_no ?? 'SV-0001'}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt>Local AI model</dt>
+                <dd className="font-medium text-ink">
+                  {ollamaModel ?? 'Offline (rules active)'}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt>Reference date</dt>
+                <dd className="tabular-nums font-medium text-ink">
+                  {healthQuery.data?.reference_date ?? '2026-12-28'}
+                </dd>
+              </div>
+            </dl>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setInfoOpen(false);
+                  setConfirmOpen(true);
+                }}
+                className="pressable inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border-soft bg-paper px-3.5 py-2 text-xs font-medium text-ink hover:bg-mint-tint"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                Reset demo data
+              </button>
+              <button
+                type="button"
+                onClick={() => setInfoOpen(false)}
+                className="pressable min-h-10 rounded-xl bg-teal-brand px-4 py-2 text-xs font-semibold text-white hover:bg-teal-brand-hover"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* Reset Demo Data Confirmation Dialog */}
       {confirmOpen ? (

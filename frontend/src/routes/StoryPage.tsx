@@ -142,8 +142,7 @@ export function StoryPage() {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 max-w-2xl">
             <p className="tabular-nums text-sm font-medium text-teal-brand">
-              Today’s note date: {formatClinicalDate(story.reference_date)} · Patient{' '}
-              {story.patient.patient_no}
+              Today’s note date: {formatClinicalDate(story.reference_date)}
             </p>
             <h1 className="mt-1.5 text-3xl font-bold tracking-tight text-ink sm:text-4xl">
               My 2026 Health Story

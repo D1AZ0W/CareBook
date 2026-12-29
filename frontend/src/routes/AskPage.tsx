@@ -91,7 +91,7 @@ function getModeBadge(answer: ChatMessageOut, ollamaReady: boolean) {
     };
   }
   return {
-    label: 'Local AI · grounded',
+    label: 'Answered from your records',
     className: 'bg-mint-tint text-teal-brand',
   };
 }
@@ -471,22 +471,28 @@ export function AskPage() {
         ) : null}
 
         {latestTurn ? (
-          <article
-            key={latestTurn.id}
-            className="space-y-4 rounded-2xl border border-border-soft bg-paper-surface p-4 sm:p-5"
-          >
-            <div className="border-b border-border-soft/70 pb-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-                <span className="font-semibold text-teal-brand">Latest question</span>
-                <span className="tabular-nums">{formatChatTimestamp(latestTurn.askedAt)}</span>
+          askMutation.isPending && pendingQuestion ? (
+            <p className="rounded-xl border border-border-soft bg-paper-surface px-4 py-2.5 text-xs text-muted">
+              Previous question: “{latestTurn.question}” — waiting for your new answer.
+            </p>
+          ) : (
+            <article
+              key={latestTurn.id}
+              className="space-y-4 rounded-2xl border border-border-soft bg-paper-surface p-4 sm:p-5"
+            >
+              <div className="border-b border-border-soft/70 pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                  <span className="font-semibold text-teal-brand">Latest question</span>
+                  <span className="tabular-nums">{formatChatTimestamp(latestTurn.askedAt)}</span>
+                </div>
+                <p className="mt-1 text-base font-semibold text-ink sm:text-lg">
+                  {latestTurn.question}
+                </p>
               </div>
-              <p className="mt-1 text-base font-semibold text-ink sm:text-lg">
-                {latestTurn.question}
-              </p>
-            </div>
 
-            {latestTurn.answer ? renderAnswerBody(latestTurn.answer) : null}
-          </article>
+              {latestTurn.answer ? renderAnswerBody(latestTurn.answer) : null}
+            </article>
+          )
         ) : null}
 
         {earlierTurns.length > 0 ? (

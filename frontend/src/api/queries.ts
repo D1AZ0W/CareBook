@@ -58,7 +58,8 @@ export const queryClient = new QueryClient({
     queries: {
       // Keep 127.0.0.1 requests running even when Wi-Fi / internet is off.
       networkMode: 'always',
-      staleTime: 30_000,
+      staleTime: 5_000,
+      refetchOnWindowFocus: 'always',
       retry: 1,
     },
     mutations: {
@@ -74,7 +75,10 @@ export const carebookKeys = {
   trends: () => [...carebookKeys.all, 'trends'] as const,
   medicines: () => [...carebookKeys.all, 'medicines'] as const,
   conflicts: () => [...carebookKeys.all, 'conflicts'] as const,
-  prep: () => [...carebookKeys.all, 'prep'] as const,
+  prep: (appointmentId?: number | null) =>
+    appointmentId !== undefined && appointmentId !== null
+      ? ([...carebookKeys.all, 'prep', appointmentId] as const)
+      : ([...carebookKeys.all, 'prep'] as const),
   documents: (filters?: { q?: string; provenance_lane?: string }) =>
     [...carebookKeys.all, 'documents', filters ?? {}] as const,
   document: (docId: number) => [...carebookKeys.all, 'document', docId] as const,
@@ -116,10 +120,13 @@ export const conflictsQueryOptions = () =>
     queryFn: () => fetchJson<ConflictsResponse>('/api/v1/conflicts'),
   });
 
-export const prepQueryOptions = () =>
+export const prepQueryOptions = (appointmentId?: number | null) =>
   queryOptions({
-    queryKey: carebookKeys.prep(),
-    queryFn: () => fetchJson<PrepResponse>('/api/v1/prep'),
+    queryKey: carebookKeys.prep(appointmentId),
+    queryFn: () =>
+      fetchJson<PrepResponse>(
+        appointmentId ? `/api/v1/prep?appointment_id=${appointmentId}` : '/api/v1/prep'
+      ),
   });
 
 export const documentsQueryOptions = (filters?: { q?: string; provenance_lane?: string }) => {
@@ -333,6 +340,16 @@ export function useRegenerateDocumentExplanation(docId: number) {
       ]);
     },
     onError: () => qc.invalidateQueries({ queryKey: carebookKeys.health() }),
+  });
+}
+
+export function usePreviewDaughterUpdate() {
+  return useMutation({
+    mutationFn: (payload: DaughterUpdateGenerateRequest) =>
+      fetchJson<DaughterUpdateDraftOut>('/api/v1/ai/daughter-update/preview', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
   });
 }
 

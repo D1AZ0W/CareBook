@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Check, Plus, X } from 'lucide-react';
-import { useCreateHistoryItem } from '@/api/queries';
+import { healthQueryOptions, useCreateHistoryItem } from '@/api/queries';
 import type { HistoryCategory, HistoryItemOut, QuickPreset } from '@/api/types';
 import { useToast } from '@/components/layout/ToastContext';
 
@@ -30,14 +31,18 @@ export function AddHistoryDrawer({
   existingItems,
   defaultCategory = 'medicine',
 }: AddHistoryDrawerProps) {
+  const healthQuery = useQuery(healthQueryOptions());
   const createItem = useCreateHistoryItem();
   const { notify } = useToast();
 
+  const defaultDate = healthQuery.data?.reference_date ?? '2026-12-28';
   const [category, setCategory] = useState<HistoryCategory>(defaultCategory);
   const [label, setLabel] = useState('');
   const [doseMg, setDoseMg] = useState('');
   const [systolic, setSystolic] = useState('');
   const [diastolic, setDiastolic] = useState('');
+  const [measuredDate, setMeasuredDate] = useState(defaultDate);
+  const [measuredTime, setMeasuredTime] = useState('');
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -48,10 +53,12 @@ export function AddHistoryDrawer({
       setDoseMg('');
       setSystolic('');
       setDiastolic('');
+      setMeasuredDate(defaultDate);
+      setMeasuredTime('');
       setNotes('');
       setFormError(null);
     }
-  }, [isOpen, defaultCategory]);
+  }, [isOpen, defaultCategory, defaultDate]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -118,12 +125,19 @@ export function AddHistoryDrawer({
         );
         return;
       }
+      const timeNote = measuredTime ? `Measured at ${measuredTime}` : '';
+      const combinedNotes = [timeNote, notes.trim()].filter(Boolean).join(' · ');
       createItem.mutate(
         {
           category,
           label: `Home BP ${sysNum}/${diaNum} mmHg`,
-          structured_data: { systolic: sysNum, diastolic: diaNum },
-          notes: notes.trim(),
+          structured_data: {
+            systolic: sysNum,
+            diastolic: diaNum,
+            ...(measuredTime ? { measured_time: measuredTime } : {}),
+          },
+          notes: combinedNotes,
+          recorded_date: measuredDate || defaultDate,
           is_active: true,
         },
         {
@@ -278,36 +292,78 @@ export function AddHistoryDrawer({
             </div>
 
             {category === 'bp_reading' ? (
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="drawer-bp-sys" className="mb-1 block text-sm font-medium text-ink">
-                    Top (systolic)
-                  </label>
-                  <input
-                    id="drawer-bp-sys"
-                    name="systolic"
-                    type="number"
-                    inputMode="numeric"
-                    placeholder="132…"
-                    value={systolic}
-                    onChange={(e) => setSystolic(e.target.value)}
-                    className="min-h-11 w-full rounded-xl border border-border-soft bg-paper px-3 py-2 text-ink"
-                  />
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="drawer-bp-sys"
+                      className="mb-1 block text-sm font-medium text-ink"
+                    >
+                      Top (systolic)
+                    </label>
+                    <input
+                      id="drawer-bp-sys"
+                      name="systolic"
+                      type="number"
+                      inputMode="numeric"
+                      placeholder="132…"
+                      value={systolic}
+                      onChange={(e) => setSystolic(e.target.value)}
+                      className="min-h-11 w-full rounded-xl border border-border-soft bg-paper px-3 py-2 text-ink"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="drawer-bp-dia"
+                      className="mb-1 block text-sm font-medium text-ink"
+                    >
+                      Bottom (diastolic)
+                    </label>
+                    <input
+                      id="drawer-bp-dia"
+                      name="diastolic"
+                      type="number"
+                      inputMode="numeric"
+                      placeholder="84…"
+                      value={diastolic}
+                      onChange={(e) => setDiastolic(e.target.value)}
+                      className="min-h-11 w-full rounded-xl border border-border-soft bg-paper px-3 py-2 text-ink"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label htmlFor="drawer-bp-dia" className="mb-1 block text-sm font-medium text-ink">
-                    Bottom (diastolic)
-                  </label>
-                  <input
-                    id="drawer-bp-dia"
-                    name="diastolic"
-                    type="number"
-                    inputMode="numeric"
-                    placeholder="84…"
-                    value={diastolic}
-                    onChange={(e) => setDiastolic(e.target.value)}
-                    className="min-h-11 w-full rounded-xl border border-border-soft bg-paper px-3 py-2 text-ink"
-                  />
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="drawer-bp-date"
+                      className="mb-1 block text-sm font-medium text-ink"
+                    >
+                      Date measured
+                    </label>
+                    <input
+                      id="drawer-bp-date"
+                      name="recorded_date"
+                      type="date"
+                      value={measuredDate}
+                      onChange={(e) => setMeasuredDate(e.target.value)}
+                      className="tabular-nums min-h-11 w-full rounded-xl border border-border-soft bg-paper px-3 py-2 text-ink"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="drawer-bp-time"
+                      className="mb-1 block text-sm font-medium text-ink"
+                    >
+                      Time (optional)
+                    </label>
+                    <input
+                      id="drawer-bp-time"
+                      name="measured_time"
+                      type="time"
+                      value={measuredTime}
+                      onChange={(e) => setMeasuredTime(e.target.value)}
+                      className="tabular-nums min-h-11 w-full rounded-xl border border-border-soft bg-paper px-3 py-2 text-ink"
+                    />
+                  </div>
                 </div>
               </div>
             ) : (

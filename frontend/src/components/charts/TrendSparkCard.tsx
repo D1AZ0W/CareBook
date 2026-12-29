@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { ArrowDownRight, ArrowRight, FileText, Hospital } from 'lucide-react';
 import type { MetricTrajectory } from '@/api/types';
-import { formatClinicalDate, formatMonthYear } from '@/lib/format';
+import { formatClinicalDate, formatShortDayMonth } from '@/lib/format';
 
 interface TrendSparkCardProps {
   metric: MetricTrajectory;
@@ -54,6 +54,9 @@ export function TrendSparkCard({ metric }: TrendSparkCardProps) {
       return `${sSign}${metric.absolute_delta}/${dSign}${metric.secondary_delta} mmHg`;
     }
     const sign = metric.absolute_delta > 0 ? '+' : '';
+    if (metric.metric_key === 'hba1c') {
+      return `${sign}${metric.absolute_delta} percentage pts`;
+    }
     return `${sign}${metric.absolute_delta}${metric.unit ? ` ${metric.unit}` : ''}`;
   })();
 
@@ -65,7 +68,9 @@ export function TrendSparkCard({ metric }: TrendSparkCardProps) {
         <div className="min-w-0">
           <h3 className="text-base font-semibold text-ink">{metric.metric_label}</h3>
           <p className="mt-0.5 text-xs text-muted">
-            {metric.reference_range ? `Target: ${metric.reference_range}` : 'Tracked across visits'}
+            {metric.reference_range
+              ? `Lab normal range: ${metric.reference_range}`
+              : 'Tracked across visits'}
           </p>
         </div>
         {deltaText ? (
@@ -158,7 +163,7 @@ export function TrendSparkCard({ metric }: TrendSparkCardProps) {
           </svg>
           <div className="tabular-nums flex items-center justify-between px-1 text-[11px] font-medium text-muted">
             {points.map((p) => (
-              <span key={`${metric.metric_key}-${p.date}`}>{formatMonthYear(p.date)}</span>
+              <span key={`${metric.metric_key}-${p.date}`}>{formatShortDayMonth(p.date)}</span>
             ))}
           </div>
         </div>

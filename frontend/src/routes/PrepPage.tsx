@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   Check,
   CheckSquare,
   ClipboardCopy,
   Loader2,
   Plus,
+  RefreshCw,
   Save,
   Sparkles,
   Square,
@@ -17,6 +19,7 @@ import {
   useAddDoctorQuestion,
   useDeleteDoctorQuestion,
   useGenerateDaughterUpdate,
+  usePreviewDaughterUpdate,
   useSaveDaughterUpdate,
   useTogglePrepChecklist,
   useUpdateDoctorQuestion,
@@ -27,6 +30,17 @@ import { VisitScheduleCard } from '@/components/prep/VisitScheduleCard';
 import { ProvenanceBadge } from '@/components/provenance/ProvenanceBadge';
 import { getConflictKey } from '@/components/safety/ConflictCard';
 import { formatClinicalDate } from '@/lib/format';
+
+function sameSelection(
+  aTopics: DaughterTopic[],
+  bTopics: DaughterTopic[],
+  aTone: DaughterTone,
+  bTone: DaughterTone
+): boolean {
+  if (aTone !== bTone || aTopics.length !== bTopics.length) return false;
+  const setA = new Set(aTopics);
+  return bTopics.every((t) => setA.has(t));
+}
 
 const DAUGHTER_TOPICS: { key: DaughterTopic; label: string }[] = [
   { key: 'overall_progress', label: 'Overall progress & lab numbers' },
@@ -41,12 +55,14 @@ const DAUGHTER_TONES: { key: DaughterTone; label: string }[] = [
 ];
 
 export function PrepPage() {
-  const prepQuery = useQuery(prepQueryOptions());
+  const [selectedAppointmentId, setSelectedAppointmentId] = useState<number | null>(null);
+  const prepQuery = useQuery(prepQueryOptions(selectedAppointmentId));
   const latestDraftQuery = useQuery(latestDaughterUpdateQueryOptions());
   const toggleChecklist = useTogglePrepChecklist();
   const addQuestion = useAddDoctorQuestion();
   const updateQuestion = useUpdateDoctorQuestion();
   const deleteQuestion = useDeleteDoctorQuestion();
+  const previewDraft = usePreviewDaughterUpdate();
   const generateDraft = useGenerateDaughterUpdate();
   const saveDraft = useSaveDaughterUpdate();
   const { notify } = useToast();
@@ -59,35 +75,76 @@ export function PrepPage() {
     'july_recovery',
     'medicines_and_feb_visit',
   ]);
+  const [appliedTone, setAppliedTone] = useState<DaughterTone>('warm_detailed');
+  const [appliedTopics, setAppliedTopics] = useState<DaughterTopic[]>([
+    'overall_progress',
+    'lifestyle_wins',
+    'july_recovery',
+    'medicines_and_feb_visit',
+  ]);
   const [customDraft, setCustomDraft] = useState('');
   const [draftDirty, setDraftDirty] = useState(false);
 
   const prep = prepQuery.data;
+  const activeAppt = prep?.selected_appointment ?? prep?.next_appointment ?? null;
   const latestDraft = latestDraftQuery.data;
   const lastDraftIdRef = useRef<number | null | undefined>(undefined);
+  const lastDraftUpdatedRef = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
     if (!latestDraft) return;
     const draftChanged =
-      lastDraftIdRef.current !== undefined && lastDraftIdRef.current !== latestDraft.id;
+      (lastDraftIdRef.current !== undefined && lastDraftIdRef.current !== latestDraft.id) ||
+      (lastDraftUpdatedRef.current !== undefined &&
+        lastDraftUpdatedRef.current !== latestDraft.updated_at);
     if (draftChanged || !draftDirty) {
       setTone(latestDraft.tone);
       setTopics(latestDraft.topics);
+      setAppliedTone(latestDraft.tone);
+      setAppliedTopics(latestDraft.topics);
       setCustomDraft(latestDraft.draft_text);
       if (draftChanged) {
         setDraftDirty(false);
       }
       lastDraftIdRef.current = latestDraft.id;
+      lastDraftUpdatedRef.current = latestDraft.updated_at;
     }
   }, [latestDraft, draftDirty]);
 
-  function toggleTopic(key: DaughterTopic) {
-    setTopics((prev) => {
-      if (prev.includes(key)) {
-        return prev.length > 1 ? prev.filter((t) => t !== key) : prev;
+  const isDraftOutOfSync = !sameSelection(topics, appliedTopics, tone, appliedTone);
+
+  function refreshTemplatePreview(nextTopics: DaughterTopic[], nextTone: DaughterTone) {
+    previewDraft.mutate(
+      { topics: nextTopics, tone: nextTone },
+      {
+        onSuccess: (res) => {
+          setCustomDraft(res.draft_text);
+          setAppliedTopics(nextTopics);
+          setAppliedTone(nextTone);
+          setDraftDirty(false);
+        },
       }
-      return [...prev, key];
-    });
+    );
+  }
+
+  function handleToneChange(nextTone: DaughterTone) {
+    setTone(nextTone);
+    if (!draftDirty) {
+      refreshTemplatePreview(topics, nextTone);
+    }
+  }
+
+  function toggleTopic(key: DaughterTopic) {
+    const nextTopics = topics.includes(key)
+      ? topics.length > 1
+        ? topics.filter((t) => t !== key)
+        : topics
+      : [...topics, key];
+    if (nextTopics === topics) return;
+    setTopics(nextTopics);
+    if (!draftDirty) {
+      refreshTemplatePreview(nextTopics, tone);
+    }
   }
 
   function handleGenerateDraft() {
@@ -97,6 +154,8 @@ export function PrepPage() {
       {
         onSuccess: (res) => {
           setCustomDraft(res.draft_text);
+          setAppliedTopics(res.topics);
+          setAppliedTone(res.tone);
           setDraftDirty(false);
           notify(
             res.used_fallback
@@ -114,6 +173,8 @@ export function PrepPage() {
       { draft_text: customDraft.trim(), topics, tone },
       {
         onSuccess: () => {
+          setAppliedTopics(topics);
+          setAppliedTone(tone);
           setDraftDirty(false);
           notify('Saved your edits.');
         },
@@ -127,6 +188,7 @@ export function PrepPage() {
     if (!trimmed) return;
     addQuestion.mutate(
       {
+        appointment_id: activeAppt?.id ?? null,
         question_text: trimmed,
         reason_text: 'Added by Maya for upcoming visit',
         source_lane: 'custom',
@@ -141,6 +203,7 @@ export function PrepPage() {
   }
 
   async function handleCopyUpdate() {
+    if (isDraftOutOfSync || !customDraft.trim()) return;
     try {
       await navigator.clipboard.writeText(customDraft);
       notify('Copied update — ready to paste into WhatsApp or SMS.');
@@ -173,7 +236,11 @@ export function PrepPage() {
 
   return (
     <div className="space-y-8">
-      <VisitScheduleCard prep={prep} />
+      <VisitScheduleCard
+        prep={prep}
+        selectedAppointmentId={selectedAppointmentId}
+        onSelectAppointment={setSelectedAppointmentId}
+      />
 
       {/* Interactive Checklist */}
       <section aria-labelledby="checklist-heading" className="print-card space-y-3 rounded-2xl border border-border-soft bg-paper-surface p-5">
@@ -231,9 +298,14 @@ export function PrepPage() {
 
       {/* Doctor Questions List */}
       <section aria-labelledby="questions-heading" className="print-card space-y-4 rounded-2xl border border-border-soft bg-paper-surface p-5">
+        <div className="print-only border-b border-border-soft pb-2 text-xs font-medium text-muted">
+          Maya Example · {activeAppt?.title ?? 'Visit Prep'} ·{' '}
+          {formatClinicalDate(activeAppt?.appointment_date ?? prep.followup_date)}
+          {activeAppt?.location ? ` · ${activeAppt.location}` : ''}
+        </div>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="questions-heading" className="text-xl font-semibold text-ink">
-            Questions for Dr. A. Sample ({prep.questions.length})
+            Questions for {activeAppt?.title ?? 'your visit'} ({prep.questions.length})
           </h2>
         </div>
 
@@ -315,7 +387,21 @@ export function PrepPage() {
                   type="button"
                   onClick={() =>
                     deleteQuestion.mutate(q.id, {
-                      onSuccess: () => notify('Question removed.'),
+                      onSuccess: () =>
+                        notify('Question removed.', 'success', {
+                          label: 'Undo',
+                          onClick: () => {
+                            addQuestion.mutate({
+                              appointment_id: q.appointment_id ?? activeAppt?.id ?? null,
+                              question_text: q.question_text,
+                              reason_text: q.reason_text,
+                              source_lane: q.source_lane,
+                              source_doc_id: q.source_doc_id,
+                              source_rule_code: q.source_rule_code,
+                              source_quote: q.source_quote,
+                            });
+                          },
+                        }),
                     })
                   }
                   aria-label="Delete question"
@@ -349,6 +435,7 @@ export function PrepPage() {
                       const primary = item.citations[0];
                       addQuestion.mutate(
                         {
+                          appointment_id: activeAppt?.id ?? null,
                           question_text: item.suggested_question ?? item.title,
                           reason_text: item.message,
                           source_lane: primary?.lane ?? 'medical_record',
@@ -413,7 +500,7 @@ export function PrepPage() {
                 key={key}
                 type="button"
                 aria-pressed={tone === key}
-                onClick={() => setTone(key)}
+                onClick={() => handleToneChange(key)}
                 className={`pressable min-h-9 rounded-lg px-3 py-1 text-sm font-medium ${
                   tone === key ? 'bg-teal-brand text-white' : 'text-muted hover:text-ink'
                 }`}
@@ -447,6 +534,51 @@ export function PrepPage() {
           })}
         </div>
 
+        {isDraftOutOfSync ? (
+          <div
+            role="status"
+            className="flex flex-col gap-3 rounded-2xl border border-amber-notice/35 bg-amber-soft/75 p-4 text-sm text-ink sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle
+                className="mt-0.5 h-4 w-4 shrink-0 text-amber-ink"
+                aria-hidden="true"
+              />
+              <p>
+                Your topic or tone buttons changed, so this message may still contain sections you
+                turned off. Update the preview before copying.
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => refreshTemplatePreview(topics, tone)}
+                className="pressable inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-teal-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-brand-hover"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Update preview
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAppliedTopics(topics);
+                  setAppliedTone(tone);
+                }}
+                className="pressable min-h-9 rounded-lg border border-amber-notice/40 bg-paper-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-white"
+              >
+                Keep my edits
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {generateDraft.isPending ? (
+          <p className="flex items-center gap-2 rounded-xl bg-mint-tint px-3.5 py-2.5 text-xs font-medium text-teal-brand">
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+            Polishing with Local AI — safe to wait, or use the verified preview right away.
+          </p>
+        ) : null}
+
         <div>
           <label htmlFor="daughter-draft" className="sr-only">
             Editable message for your daughter
@@ -463,9 +595,11 @@ export function PrepPage() {
           />
           {latestDraft?.updated_at ? (
             <p className="tabular-nums mt-1.5 text-xs text-muted">
-              {draftDirty
-                ? 'Unsaved edits — tap Save edits to keep them.'
-                : `Last updated ${formatClinicalDate(latestDraft.updated_at)}`}
+              {previewDraft.isPending
+                ? 'Refreshing preview…'
+                : draftDirty
+                  ? 'Unsaved edits — tap Save edits to keep them.'
+                  : `Last updated ${formatClinicalDate(latestDraft.updated_at)}`}
             </p>
           ) : null}
         </div>
@@ -482,7 +616,7 @@ export function PrepPage() {
             ) : (
               <Sparkles className="h-4 w-4" aria-hidden="true" />
             )}
-            {generateDraft.isPending ? 'Drafting calmly…' : 'Draft with Local AI'}
+            {generateDraft.isPending ? 'Drafting calmly…' : 'Polish with Local AI'}
           </button>
           <button
             type="button"
@@ -495,7 +629,7 @@ export function PrepPage() {
           </button>
           <button
             type="button"
-            disabled={!customDraft.trim()}
+            disabled={!customDraft.trim() || isDraftOutOfSync}
             onClick={() => void handleCopyUpdate()}
             className="pressable inline-flex min-h-11 items-center gap-2 rounded-xl border border-teal-brand/30 bg-mint-tint px-4 py-2 text-sm font-semibold text-teal-brand hover:bg-teal-brand/10 disabled:opacity-50"
           >

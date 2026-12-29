@@ -7,6 +7,54 @@ import { OriginalNoteDrawer } from '@/components/documents/OriginalNoteDrawer';
 import { ProvenanceBadge } from '@/components/provenance/ProvenanceBadge';
 import { formatClinicalDate } from '@/lib/format';
 
+const SEARCH_VOCABULARY = [
+  'Metformin',
+  'Atorvastatin',
+  'Losartan',
+  'Amlodipine',
+  'Azithromycin',
+  'Penicillin',
+  'HbA1c',
+  'Cholesterol',
+  'Glucose',
+  'Creatinine',
+  'Potassium',
+  'Pneumonia',
+  'Influenza',
+  'Eye',
+  'Urine',
+  'Fasting',
+  'Leaflet',
+];
+
+function editDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  const dp = Array.from({ length: m + 1 }, (_, i) =>
+    Array.from({ length: n + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0))
+  );
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[m][n];
+}
+
+function suggestTerms(query: string): string[] {
+  const q = query.trim().toLowerCase();
+  if (q.length < 3) return [];
+  return SEARCH_VOCABULARY.map((word) => ({
+    word,
+    dist: editDistance(q, word.toLowerCase()),
+  }))
+    .filter((entry) => entry.dist > 0 && entry.dist <= 2)
+    .sort((a, b) => a.dist - b.dist)
+    .slice(0, 3)
+    .map((entry) => entry.word);
+}
+
 export function DocumentsPage() {
   const navigate = useNavigate({ from: '/documents' });
   const search = useSearch({ from: '/documents' });
@@ -31,6 +79,8 @@ export function DocumentsPage() {
   }
 
   const items = docsQuery.data?.items ?? [];
+  const isSearching = Boolean(search.q.trim());
+  const suggestions = isSearching && items.length === 0 ? suggestTerms(search.q) : [];
 
   return (
     <div className="space-y-6">
@@ -77,9 +127,9 @@ export function DocumentsPage() {
         <div className="chip-rail">
           {(
             [
-              ['all', 'All (10)'],
-              ['medical_record', 'Clinic Records (9)'],
-              ['general_leaflet', 'General Leaflet (1)'],
+              ['all', isSearching ? 'All' : 'All (10)'],
+              ['medical_record', isSearching ? 'Clinic Records' : 'Clinic Records (9)'],
+              ['general_leaflet', isSearching ? 'General Leaflet' : 'General Leaflet (1)'],
             ] as const
           ).map(([laneKey, label]) => (
             <button
@@ -97,6 +147,11 @@ export function DocumentsPage() {
             </button>
           ))}
         </div>
+        {isSearching && !docsQuery.isLoading ? (
+          <p className="tabular-nums text-xs font-medium text-muted">
+            Showing {items.length} of 10 documents for “{search.q.trim()}”
+          </p>
+        ) : null}
       </div>
 
       {/* Results */}
@@ -111,8 +166,24 @@ export function DocumentsPage() {
             No documents matched “{search.q}”.
           </p>
           <p className="mt-1 text-sm text-muted">
-            Try a shorter word such as “Metformin”, “HbA1c”, “Penicillin”, or “flu”.
+            {suggestions.length > 0
+              ? 'Check the spelling or tap a suggestion below.'
+              : 'Try another word such as “Metformin”, “HbA1c”, “Penicillin”, or “flu”.'}
           </p>
+          {suggestions.length > 0 ? (
+            <div className="mt-3 flex flex-wrap justify-center gap-2">
+              {suggestions.map((word) => (
+                <button
+                  key={word}
+                  type="button"
+                  onClick={() => updateSearch({ q: word })}
+                  className="pressable min-h-10 rounded-full border border-teal-brand/30 bg-mint-tint px-3.5 py-1.5 text-sm font-medium text-teal-brand hover:bg-teal-brand/10"
+                >
+                  Did you mean {word}?
+                </button>
+              ))}
+            </div>
+          ) : null}
           <button
             type="button"
             onClick={() => updateSearch({ q: '', lane: 'all' })}
@@ -214,6 +285,11 @@ export function DocumentsPage() {
           })}
         </div>
       )}
+
+      <p className="text-xs text-muted">
+        These 10 seeded 2026 PDFs are read-only in this demo. To record new readings, symptoms, or
+        notes, add them in My History.
+      </p>
 
       <OriginalNoteDrawer docId={drawerDocId} onClose={() => setDrawerDocId(null)} />
     </div>

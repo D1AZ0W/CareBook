@@ -28,6 +28,7 @@ import {
   historyQueryOptions,
   medicinesQueryOptions,
   useAddDoctorQuestion,
+  useCreateHistoryItem,
   useDeleteHistoryItem,
   useUpdateHistoryItem,
 } from '@/api/queries';
@@ -489,6 +490,7 @@ export function HistoryPage() {
   const medicinesQuery = useQuery(medicinesQueryOptions());
   const historyQuery = useQuery(historyQueryOptions());
   const conflictsQuery = useQuery(conflictsQueryOptions());
+  const createItem = useCreateHistoryItem();
   const updateItem = useUpdateHistoryItem();
   const deleteItem = useDeleteHistoryItem();
   const addQuestion = useAddDoctorQuestion();
@@ -986,7 +988,20 @@ export function HistoryPage() {
                   }
                   onRemove={(row) =>
                     deleteItem.mutate(row.id, {
-                      onSuccess: () => notify(`Removed “${row.label}” from My History.`),
+                      onSuccess: () =>
+                        notify(`Removed “${row.label}” from My History.`, 'success', {
+                          label: 'Undo',
+                          onClick: () => {
+                            createItem.mutate({
+                              category: row.category,
+                              label: row.label,
+                              structured_data: row.structured_data,
+                              notes: row.notes,
+                              is_active: row.is_active,
+                              recorded_date: row.recorded_date,
+                            });
+                          },
+                        }),
                     })
                   }
                 />
@@ -995,7 +1010,8 @@ export function HistoryPage() {
           )}
 
           <p className="text-xs text-muted">
-            Editing here never changes your 10 original clinic records.
+            Editing here never changes your 10 original clinic records. Stored locally on this
+            computer for this single-patient demo.
           </p>
         </section>
       ) : null}

@@ -4,14 +4,20 @@ import { setMutationErrorHandler } from '@/api/queries';
 
 type ToastTone = 'success' | 'info' | 'error';
 
+interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 interface ToastState {
   id: number;
   message: string;
   tone: ToastTone;
+  action?: ToastAction;
 }
 
 interface ToastContextValue {
-  notify: (message: string, tone?: ToastTone) => void;
+  notify: (message: string, tone?: ToastTone, action?: ToastAction) => void;
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null);
@@ -19,9 +25,12 @@ const ToastContext = createContext<ToastContextValue | null>(null);
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<ToastState | null>(null);
 
-  const notify = useCallback((message: string, tone: ToastTone = 'success') => {
-    setToast({ id: Date.now(), message, tone });
-  }, []);
+  const notify = useCallback(
+    (message: string, tone: ToastTone = 'success', action?: ToastAction) => {
+      setToast({ id: Date.now(), message, tone, action });
+    },
+    []
+  );
 
   useEffect(() => {
     setMutationErrorHandler((msg) => notify(msg, 'error'));
@@ -30,7 +39,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 3600);
+    const ms = toast.action ? 6000 : 3600;
+    const timer = window.setTimeout(() => setToast(null), ms);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -55,6 +65,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               <Info className="h-4 w-4 shrink-0 text-sky-300" aria-hidden="true" />
             )}
             <span className="min-w-0 flex-1">{toast.message}</span>
+            {toast.action ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = toast.action?.onClick;
+                  setToast(null);
+                  fn?.();
+                }}
+                className="pressable shrink-0 rounded-lg bg-white/15 px-2.5 py-1 text-xs font-semibold text-white hover:bg-white/25"
+              >
+                {toast.action.label}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => setToast(null)}

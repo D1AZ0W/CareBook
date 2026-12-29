@@ -99,7 +99,7 @@ function LiveChecksDrawer({ onClose }: { onClose: () => void }) {
               ) : null}
               {infoCount > 0 ? (
                 <span className="tabular-nums rounded-full bg-mint-tint px-2.5 py-0.5 text-xs font-semibold text-teal-brand">
-                  {infoCount} helpful
+                  {infoCount} {infoCount === 1 ? 'note' : 'notes'}
                 </span>
               ) : null}
               {safetyItems.length === 0 && !conflictsQuery.isLoading ? (

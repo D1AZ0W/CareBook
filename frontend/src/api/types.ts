@@ -255,6 +255,7 @@ export interface HistoryDeleteResponse {
 
 export interface PrepChecklistItemOut {
   id: number;
+  appointment_id?: number | null;
   item_key: string;
   label: string;
   category: 'fasting' | 'strips' | 'discuss';
@@ -265,6 +266,7 @@ export interface PrepChecklistItemOut {
 }
 
 export interface DoctorQuestionCreate {
+  appointment_id?: number | null;
   question_text: string;
   reason_text?: string;
   source_lane?: QuestionSourceLane;
@@ -281,6 +283,7 @@ export interface DoctorQuestionUpdate {
 
 export interface DoctorQuestionOut {
   id: number;
+  appointment_id?: number | null;
   question_text: string;
   reason_text: string;
   source_lane: QuestionSourceLane;
@@ -350,6 +353,7 @@ export interface PrepResponse {
   days_until_visit: number;
   days_until_next_visit: number;
   next_appointment: AppointmentOut | null;
+  selected_appointment?: AppointmentOut | null;
   appointments: AppointmentOut[];
   fasting_note: string;
   followup_actions: FollowupActionOut[];
