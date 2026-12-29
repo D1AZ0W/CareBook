@@ -6,9 +6,11 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, status
 
 from app.config import SettingsDep
-from app.db import DbDep
+from app.db import DbDep, RuntimeSettingsDep
 from app.ingest.seed import seed_lane2_demo
 from app.models import (
+    DemoReferenceDateResponse,
+    DemoReferenceDateUpdate,
     DemoResetResponse,
     HistoryDeleteResponse,
     HistoryItemCreate,
@@ -106,7 +108,7 @@ def _row_to_item(row: sqlite3.Row) -> HistoryItemOut:
 @router.get("/history")
 def list_history(
     conn: DbDep,
-    settings: SettingsDep,
+    settings: RuntimeSettingsDep,
     category: Annotated[str | None, Query(max_length=40)] = None,
     active_only: bool = False,
 ) -> HistoryListResponse:
@@ -142,7 +144,7 @@ def list_history(
 def create_history_item(
     payload: HistoryItemCreate,
     conn: DbDep,
-    settings: SettingsDep,
+    settings: RuntimeSettingsDep,
 ) -> HistoryMutationResponse:
     now = _utc_now()
     rec_date = payload.recorded_date or settings.reference_date.isoformat()
@@ -184,7 +186,7 @@ def update_history_item(
     item_id: int,
     payload: HistoryItemUpdate,
     conn: DbDep,
-    settings: SettingsDep,
+    settings: RuntimeSettingsDep,
 ) -> HistoryMutationResponse:
     existing = conn.execute(
         "SELECT * FROM patient_history_items WHERE id = ?", (item_id,)
@@ -235,7 +237,7 @@ def update_history_item(
 def delete_history_item(
     item_id: int,
     conn: DbDep,
-    settings: SettingsDep,
+    settings: RuntimeSettingsDep,
 ) -> HistoryDeleteResponse:
     with conn:
         cur = conn.execute("DELETE FROM patient_history_items WHERE id = ?", (item_id,))
@@ -251,6 +253,33 @@ def delete_history_item(
         fasting_required=next_appt.fasting_required if next_appt is not None else True,
     )
     return HistoryDeleteResponse(deleted_id=item_id, conflicts=conflicts)
+
+
+@router.put("/demo/reference-date")
+def set_demo_reference_date(
+    payload: DemoReferenceDateUpdate,
+    conn: DbDep,
+    base_settings: SettingsDep,
+) -> DemoReferenceDateResponse:
+    default_iso = base_settings.reference_date.isoformat()
+    if payload.reference_date is None or payload.reference_date == default_iso:
+        with conn:
+            conn.execute("DELETE FROM demo_settings WHERE key = 'reference_date'")
+        return DemoReferenceDateResponse(
+            reference_date=default_iso,
+            default_reference_date=default_iso,
+            is_custom=False,
+        )
+    with conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO demo_settings (key, value) VALUES ('reference_date', ?)",
+            (payload.reference_date,),
+        )
+    return DemoReferenceDateResponse(
+        reference_date=payload.reference_date,
+        default_reference_date=default_iso,
+        is_custom=True,
+    )
 
 
 @router.post("/demo/reset")

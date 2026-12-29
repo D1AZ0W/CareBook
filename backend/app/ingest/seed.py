@@ -523,6 +523,7 @@ def seed_lane2_demo(
         conn.execute("DELETE FROM chat_messages")
         conn.execute("DELETE FROM daughter_update_drafts")
         conn.execute("DELETE FROM appointments")
+        conn.execute("DELETE FROM demo_settings")
         primary_appt_id = _insert_default_appointment(conn, settings, now)
 
         for category, label, structured, notes, is_active, recorded_date in history_rows:

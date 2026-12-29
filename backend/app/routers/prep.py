@@ -4,8 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
-from app.config import SettingsDep
-from app.db import DbDep
+from app.db import DbDep, RuntimeSettingsDep
 from app.models import (
     AppointmentCreate,
     AppointmentOut,
@@ -59,7 +58,7 @@ def _fetch_question(conn: sqlite3.Connection, question_id: int) -> sqlite3.Row |
 @router.get("")
 def get_prep(
     conn: DbDep,
-    settings: SettingsDep,
+    settings: RuntimeSettingsDep,
     appointment_id: Annotated[int | None, Query(gt=0)] = None,
 ) -> PrepResponse:
     return build_prep_summary(

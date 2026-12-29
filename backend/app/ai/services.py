@@ -79,6 +79,38 @@ _DOUBLED_GREETING_RE = re.compile(
 )
 
 
+_STUB_PATTERNS = (
+    r"\banswer based on\b",
+    r"\bbased on your history and current needs\b",
+    r"\bplain sentences\b",
+    r"\brefer to your records\b",
+)
+_RECORDED_MED_NAMES = (
+    "losartan",
+    "atorvastatin",
+    "metformin",
+    "amlodipine",
+    "azithromycin",
+    "penicillin",
+)
+
+
+def _is_unhelpful_stub(answer: str, evidence: RetrievedEvidence, *, defer: bool) -> bool:
+    lower = answer.lower()
+    if any(re.search(pattern, lower) for pattern in _STUB_PATTERNS):
+        return True
+    return bool(
+        defer
+        and any(
+            line.lstrip("- ").startswith(
+                ("Confirmed active medicines:", "Needs Dr. A. Sample confirmation:")
+            )
+            for line in evidence.verified_facts_lines
+        )
+        and not any(med in lower for med in _RECORDED_MED_NAMES)
+    )
+
+
 def _strip_prompt_tags(text: str) -> str:
     return re.sub(r"[ \t]{2,}", " ", _PROMPT_TAG_RE.sub("", text)).strip()
 
@@ -328,7 +360,14 @@ def _resolve_citations(cited_ids: list[str], evidence: RetrievedEvidence) -> lis
         resolved.append(evidence.citations_by_id[key])
 
     if not resolved:
-        for key in evidence.ordered_citation_ids[:4]:
+        fallback_keys = list(evidence.ordered_citation_ids[:4])
+        hist_keys = [k for k in evidence.ordered_citation_ids if k.startswith("hist:")]
+        if hist_keys and not any(k.startswith("hist:") for k in fallback_keys):
+            if len(fallback_keys) >= 4:
+                fallback_keys[-1] = hist_keys[0]
+            else:
+                fallback_keys.append(hist_keys[0])
+        for key in fallback_keys:
             if key in seen:
                 continue
             seen.add(key)
@@ -475,11 +514,18 @@ async def ask_carebook(
         f"Can you confirm this for me at my next visit: {question}" if defer else None
     )
 
+    defer_instruction = (
+        "First summarize the exact recorded medicines/facts clearly, then note only "
+        "Dr. A. Sample can confirm doses. "
+        if defer
+        else ""
+    )
     system_prompt = (
         f"CareBook health guide for Maya (52). Date: {settings.reference_date.isoformat()}. "
         "Address Maya as 'you/your' (never 'I/my'). "
         "Use ONLY the XML blocks. Keep records, leaflet, and My History separate. "
         "For [leaflet:4], say Dr. A. Sample's instructions come first. "
+        f"{defer_instruction}"
         "Never choose doses or advise starting/stopping meds. Reply in 2-3 plain sentences. "
         'JSON only: {"answer":"plain sentences","cited_ids":["doc:5"],"suggested_doctor_question":null}.'
     )
@@ -516,19 +562,32 @@ async def ask_carebook(
         answer = _strip_prompt_tags(re.sub(r"\[(?:doc|hist|leaflet):\d+\]\s*", "", llm.answer))
         if len(answer) < 25:
             raise OllamaFormatError("Answer too short.")
-        citations = _resolve_citations(llm.cited_ids, evidence)
+        is_stub = _is_unhelpful_stub(answer, evidence, defer=defer)
+        if is_stub:
+            if defer:
+                answer = _build_ask_fallback(
+                    evidence, defer_to_doctor=True, suggested_question=suggested_question
+                )
+                citations = _resolve_citations([], evidence)
+                used_fallback = True
+                fallback_reason = "safety_gate"
+            else:
+                raise OllamaFormatError("Unhelpful stub answer.")
+        else:
+            citations = _resolve_citations(llm.cited_ids, evidence)
         if not suggested_question and llm.suggested_doctor_question:
             suggested_question = llm.suggested_doctor_question.strip() or None
 
         # Ensure leaflet disclaimer stays visible in answer text when cited
         if (
-            any(c.source_type == "leaflet" for c in citations)
+            not is_stub
+            and any(c.source_type == "leaflet" for c in citations)
             and "come first" not in answer.lower()
         ):
             answer = f"{answer} ({LEAFLET_DISCLAIMER})"
 
         # Hard Gate 2: Clinical-decision deferral + post-generation safety scan
-        if defer or contains_prescriptive_advice(answer):
+        if not is_stub and (defer or contains_prescriptive_advice(answer)):
             if contains_prescriptive_advice(answer):
                 defer = True
                 answer = _build_ask_fallback(
@@ -962,6 +1021,72 @@ def preview_daughter_update(
     )
 
 
+def _daughter_context_key(
+    conn: sqlite3.Connection,
+    settings: Settings,
+) -> tuple[str, str, str, bool]:
+    prep = build_prep_summary(conn, settings.reference_date, settings.followup_date)
+    next_appt = prep.next_appointment
+    next_is_fasting = next_appt is None or next_appt.fasting_required
+    next_title = next_appt.title if next_appt is not None else "Upcoming visit"
+    key = (
+        f"{settings.reference_date.isoformat()}|{prep.followup_date}|"
+        f"{next_appt.id if next_appt is not None else 0}|{1 if next_is_fasting else 0}"
+    )
+    return key, prep.followup_date, next_title, next_is_fasting
+
+
+def _compute_draft_staleness(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    *,
+    saved_key: str,
+    draft_text: str,
+    valid_topics: list[DaughterTopic],
+) -> tuple[bool, str | None]:
+    cur_key, cur_date_iso, cur_title, cur_fasting = _daughter_context_key(conn, settings)
+    cur_dt = date.fromisoformat(cur_date_iso)
+    is_stale = False
+    if "medicines_and_feb_visit" in valid_topics:
+        if saved_key:
+            is_stale = saved_key != cur_key
+        else:
+            lower = draft_text.lower()
+            month_short = cur_dt.strftime("%b").lower()
+            month_full = cur_dt.strftime("%B").lower()
+            day = cur_dt.day
+            mentions_date = any(
+                marker in lower
+                for marker in (
+                    cur_date_iso,
+                    f"{day} {month_short}",
+                    f"{month_short} {day}",
+                    f"{day} {month_full}",
+                    f"{month_full} {day}",
+                )
+            )
+            is_stale = (
+                not mentions_date
+                or (not cur_fasting and "fasting" in lower)
+                or (settings.reference_date.isoformat() != "2026-12-28" and "28 dec 2026" in lower)
+            )
+    elif saved_key:
+        saved_ref = saved_key.split("|")[0]
+        is_stale = saved_ref != settings.reference_date.isoformat()
+
+    if not is_stale:
+        return False, None
+    visit_label = f"{cur_dt.day} {cur_dt.strftime('%b %Y')}"
+    fasting_label = "8-hour fasting blood test" if cur_fasting else "no fasting needed"
+    return (
+        True,
+        (
+            f"Your upcoming visit or demo date changed (next visit: {cur_title} on "
+            f"{visit_label}, {fasting_label}). Refresh this draft before copying."
+        ),
+    )
+
+
 async def generate_daughter_update(
     conn: sqlite3.Connection,
     settings: Settings,
@@ -1023,18 +1148,20 @@ async def generate_daughter_update(
         used_fallback = True
 
     now = _utc_now()
+    context_key, _, _, _ = _daughter_context_key(conn, settings)
     with conn:
         cur = conn.execute(
             """
             INSERT INTO daughter_update_drafts (
-                tone, included_sections_json, draft_text, citations_json, updated_at
-            ) VALUES (?, ?, ?, ?, ?)
+                tone, included_sections_json, draft_text, citations_json, context_key, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.tone,
                 json.dumps(payload.topics),
                 draft_text,
                 json.dumps([c.model_dump() for c in citations]),
+                context_key,
                 now,
             ),
         )
@@ -1048,6 +1175,8 @@ async def generate_daughter_update(
         citations=citations,
         used_fallback=used_fallback,
         verified_numbers_ok=verified_ok,
+        is_stale=False,
+        stale_reason=None,
         model=model_used,
         updated_at=now,
     )
@@ -1070,14 +1199,25 @@ def get_latest_daughter_update(
             t for t in raw_topics if t in DEFAULT_DAUGHTER_TOPICS
         ] or DEFAULT_DAUGHTER_TOPICS
         raw_cites = json.loads(str(row["citations_json"] or "[]"))
+        draft_text = str(row["draft_text"])
+        saved_key = str(row["context_key"] or "") if "context_key" in row.keys() else ""  # noqa: SIM118
+        is_stale, stale_reason = _compute_draft_staleness(
+            conn,
+            settings,
+            saved_key=saved_key,
+            draft_text=draft_text,
+            valid_topics=valid_topics,
+        )
         return DaughterUpdateDraftOut(
             id=int(row["id"]),
             tone=_normalize_tone(str(row["tone"])),
             topics=valid_topics,
-            draft_text=str(row["draft_text"]),
+            draft_text=draft_text,
             citations=[AiCitation.model_validate(c) for c in raw_cites],
             used_fallback=False,
             verified_numbers_ok=True,
+            is_stale=is_stale,
+            stale_reason=stale_reason,
             model=None,
             updated_at=str(row["updated_at"]),
         )
@@ -1093,6 +1233,8 @@ def get_latest_daughter_update(
         citations=citations,
         used_fallback=True,
         verified_numbers_ok=True,
+        is_stale=False,
+        stale_reason=None,
         model=None,
         updated_at=_utc_now(),
     )
@@ -1107,6 +1249,7 @@ def save_latest_daughter_update(
         "SELECT * FROM daughter_update_drafts ORDER BY id DESC LIMIT 1"
     ).fetchone()
     now = _utc_now()
+    context_key, _, _, _ = _daughter_context_key(conn, settings)
     if existing:
         draft_id = int(existing["id"])
         raw_cites = json.loads(str(existing["citations_json"] or "[]"))
@@ -1115,13 +1258,15 @@ def save_latest_daughter_update(
             conn.execute(
                 """
                 UPDATE daughter_update_drafts
-                SET tone = ?, included_sections_json = ?, draft_text = ?, updated_at = ?
+                SET tone = ?, included_sections_json = ?, draft_text = ?,
+                    context_key = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
                     payload.tone,
                     json.dumps(payload.topics),
                     payload.draft_text.strip(),
+                    context_key,
                     now,
                     draft_id,
                 ),
@@ -1132,14 +1277,16 @@ def save_latest_daughter_update(
             cur = conn.execute(
                 """
                 INSERT INTO daughter_update_drafts (
-                    tone, included_sections_json, draft_text, citations_json, updated_at
-                ) VALUES (?, ?, ?, ?, ?)
+                    tone, included_sections_json, draft_text, citations_json,
+                    context_key, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (
                     payload.tone,
                     json.dumps(payload.topics),
                     payload.draft_text.strip(),
                     json.dumps([c.model_dump() for c in citations]),
+                    context_key,
                     now,
                 ),
             )
@@ -1153,6 +1300,8 @@ def save_latest_daughter_update(
         citations=citations,
         used_fallback=False,
         verified_numbers_ok=True,
+        is_stale=False,
+        stale_reason=None,
         model=None,
         updated_at=now,
     )

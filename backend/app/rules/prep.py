@@ -180,9 +180,30 @@ def build_prep_summary(
         effective_date,
         fasting_required=next_appt.fasting_required if next_appt is not None else True,
     )
-    suggested_questions = [
-        c for c in conflicts.items if c.suggested_question and not c.already_in_questions
-    ]
+    if selected_appt is None or selected_appt.is_primary or selected_appt.source_type == "document":
+        suggested_questions = [
+            c for c in conflicts.items if c.suggested_question and not c.already_in_questions
+        ]
+    else:
+        visit_text = f"{selected_appt.title} {selected_appt.notes} {selected_appt.location}".lower()
+        is_eye_visit = any(k in visit_text for k in ("eye", "vision", "retina", "ophthalm"))
+        is_bp_visit = any(k in visit_text for k in ("bp", "blood pressure", "heart"))
+        is_med_or_diabetes = any(
+            k in visit_text
+            for k in ("diabetes", "sugar", "metformin", "medicine", "meds", "general", "follow-up")
+        )
+        suggested_questions = []
+        for c in conflicts.items:
+            if not c.suggested_question or c.already_in_questions:
+                continue
+            code = c.rule_code.upper()
+            if (
+                c.severity == "urgent"
+                or (is_eye_visit and ("EYE" in code or "VISION" in code))
+                or (is_bp_visit and "BP" in code)
+                or is_med_or_diabetes
+            ):
+                suggested_questions.append(c)
 
     return PrepResponse(
         reference_date=reference_date.isoformat(),

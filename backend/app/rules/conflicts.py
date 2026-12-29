@@ -85,14 +85,12 @@ def evaluate_conflicts(
     *,
     fasting_required: bool = True,
 ) -> ConflictsResponse:
-    existing_questions = {
-        str(r["source_rule_code"]): str(r["reason_text"] or "")
+    existing_rules = {
+        str(r["source_rule_code"])
         for r in conn.execute(
-            "SELECT source_rule_code, reason_text FROM doctor_questions "
-            "WHERE source_rule_code IS NOT NULL"
+            "SELECT source_rule_code FROM doctor_questions WHERE source_rule_code IS NOT NULL"
         ).fetchall()
     }
-    existing_rules = set(existing_questions)
     history_rows = conn.execute(
         "SELECT * FROM patient_history_items WHERE is_active = 1 ORDER BY id ASC"
     ).fetchall()
@@ -116,8 +114,9 @@ def evaluate_conflicts(
         citations: list[ProvenanceCitation],
     ) -> None:
         if rule_code == "HIST_METFORMIN_500MG_DISCREPANCY":
-            doc_reason = existing_questions.get("DOC_METFORMIN_DOSE_CONFLICT", "")
-            already_added = rule_code in existing_rules or "Home strip note:" in doc_reason
+            already_added = (
+                rule_code in existing_rules or "DOC_METFORMIN_DOSE_CONFLICT" in existing_rules
+            )
         else:
             already_added = rule_code in existing_rules
         items.append(

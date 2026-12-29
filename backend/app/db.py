@@ -1,12 +1,13 @@
 import re
 import sqlite3
 from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends
 
-from app.config import SettingsDep
+from app.config import Settings, SettingsDep
 
 SCHEMA_SQL = """
 -- Lane 1: Immutable clinical records ingested from mayas-documents/
@@ -202,7 +203,13 @@ CREATE TABLE IF NOT EXISTS daughter_update_drafts (
     included_sections_json TEXT NOT NULL DEFAULT '[]',
     draft_text TEXT NOT NULL,
     citations_json TEXT NOT NULL DEFAULT '[]',
+    context_key TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS demo_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS document_ai_explanations (
@@ -250,6 +257,13 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 f"ALTER TABLE {table} ADD COLUMN appointment_id INTEGER "
                 "REFERENCES appointments(id) ON DELETE CASCADE"
             )
+    draft_cols = {
+        str(r["name"]) for r in conn.execute("PRAGMA table_info(daughter_update_drafts)").fetchall()
+    }
+    if "context_key" not in draft_cols:
+        conn.execute(
+            "ALTER TABLE daughter_update_drafts ADD COLUMN context_key TEXT NOT NULL DEFAULT ''"
+        )
     conn.commit()
 
 
@@ -271,3 +285,27 @@ def get_db(settings: SettingsDep) -> Iterator[sqlite3.Connection]:
 
 
 DbDep = Annotated[sqlite3.Connection, Depends(get_db)]
+
+
+def get_effective_reference_date(
+    conn: sqlite3.Connection,
+    settings: Settings,
+) -> tuple[date, bool]:
+    row = conn.execute("SELECT value FROM demo_settings WHERE key = 'reference_date'").fetchone()
+    if row:
+        try:
+            parsed = date.fromisoformat(str(row["value"]).strip())
+            return parsed, parsed != settings.reference_date
+        except ValueError:
+            pass
+    return settings.reference_date, False
+
+
+def get_runtime_settings(conn: DbDep, settings: SettingsDep) -> Settings:
+    ref_date, is_custom = get_effective_reference_date(conn, settings)
+    if not is_custom:
+        return settings
+    return settings.model_copy(update={"reference_date": ref_date})
+
+
+RuntimeSettingsDep = Annotated[Settings, Depends(get_runtime_settings)]

@@ -12,8 +12,7 @@ from app.ai.services import (
     preview_daughter_update,
     save_latest_daughter_update,
 )
-from app.config import SettingsDep
-from app.db import DbDep
+from app.db import DbDep, RuntimeSettingsDep
 from app.models import (
     AskRequest,
     AskResponse,
@@ -33,7 +32,7 @@ router = APIRouter(prefix="/api/v1/ai", tags=["ai"])
 async def post_ask(
     payload: AskRequest,
     conn: DbDep,
-    settings: SettingsDep,
+    settings: RuntimeSettingsDep,
 ) -> AskResponse:
     return await ask_carebook(conn, settings, payload)
 
@@ -58,7 +57,7 @@ def delete_chat(
 async def post_explain_document(
     doc_id: int,
     conn: DbDep,
-    settings: SettingsDep,
+    settings: RuntimeSettingsDep,
     payload: Annotated[ExplainDocumentRequest | None, Body()] = None,
 ) -> DocumentExplanationResponse:
     regenerate = payload.regenerate if payload is not None else False
@@ -69,7 +68,7 @@ async def post_explain_document(
 def post_daughter_update_preview(
     payload: DaughterUpdateGenerateRequest,
     conn: DbDep,
-    settings: SettingsDep,
+    settings: RuntimeSettingsDep,
 ) -> DaughterUpdateDraftOut:
     return preview_daughter_update(conn, settings, payload)
 
@@ -78,7 +77,7 @@ def post_daughter_update_preview(
 async def post_daughter_update(
     payload: DaughterUpdateGenerateRequest,
     conn: DbDep,
-    settings: SettingsDep,
+    settings: RuntimeSettingsDep,
 ) -> DaughterUpdateDraftOut:
     return await generate_daughter_update(conn, settings, payload)
 
@@ -86,7 +85,7 @@ async def post_daughter_update(
 @router.get("/daughter-update/latest")
 def get_daughter_update_latest(
     conn: DbDep,
-    settings: SettingsDep,
+    settings: RuntimeSettingsDep,
 ) -> DaughterUpdateDraftOut:
     return get_latest_daughter_update(conn, settings)
 
@@ -95,6 +94,6 @@ def get_daughter_update_latest(
 def put_daughter_update_latest(
     payload: DaughterUpdateSaveRequest,
     conn: DbDep,
-    settings: SettingsDep,
+    settings: RuntimeSettingsDep,
 ) -> DaughterUpdateDraftOut:
     return save_latest_daughter_update(conn, settings, payload)

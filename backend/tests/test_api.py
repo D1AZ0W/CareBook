@@ -365,3 +365,64 @@ def test_prep_scoping_merge_past_visit_and_daughter_preview(
     assert "tea without sugar" in text.lower()
     assert "hba1c" not in text.lower()
     assert "ldl" not in text.lower()
+
+
+def test_eye_visit_filters_unrelated_suggestions_and_dedupes_metformin(client) -> None:
+    # Feb 9 default prep already contains DOC_METFORMIN_DOSE_CONFLICT, so
+    # HIST_METFORMIN_500MG_DISCREPANCY must NOT be suggested as a duplicate question.
+    feb_prep = client.get("/api/v1/prep").json()
+    suggested_codes = {s["rule_code"] for s in feb_prep["suggested_questions"]}
+    assert "HIST_METFORMIN_500MG_DISCREPANCY" not in suggested_codes
+
+    # Custom Eye review visit should not suggest Metformin/diabetes clinic questions.
+    eye = client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Eye review",
+            "appointment_date": "2027-01-12",
+            "location": "Tea Clinic",
+            "fasting_required": False,
+        },
+    )
+    assert eye.status_code == 201
+    eye_prep = client.get(f"/api/v1/prep?appointment_id={eye.json()['id']}").json()
+    assert eye_prep["suggested_questions"] == []
+
+
+def test_demo_reference_date_advances_visits_and_resets(client) -> None:
+    eye = client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Eye review",
+            "appointment_date": "2027-01-12",
+            "location": "Tea Clinic",
+            "fasting_required": False,
+        },
+    )
+    assert eye.status_code == 201
+    assert client.get("/api/v1/prep").json()["next_appointment"]["appointment_date"] == "2027-01-12"
+
+    # Simulate returning on 13 Jan 2027 (day after eye visit)
+    shifted = client.put(
+        "/api/v1/demo/reference-date",
+        json={"reference_date": "2027-01-13"},
+    )
+    assert shifted.status_code == 200
+    assert shifted.json()["reference_date"] == "2027-01-13"
+    assert shifted.json()["is_custom"] is True
+
+    health = client.get("/api/v1/health").json()
+    assert health["reference_date"] == "2027-01-13"
+    assert health["default_reference_date"] == "2026-12-28"
+    assert health["is_custom_reference_date"] is True
+
+    prep = client.get("/api/v1/prep").json()
+    assert prep["next_appointment"]["appointment_date"] == "2027-02-09"
+    assert prep["days_until_next_visit"] == 27
+
+    # Reset demo restores reference_date back to 2026-12-28
+    reset = client.post("/api/v1/demo/reset")
+    assert reset.status_code == 200
+    health_after = client.get("/api/v1/health").json()
+    assert health_after["reference_date"] == "2026-12-28"
+    assert health_after["is_custom_reference_date"] is False

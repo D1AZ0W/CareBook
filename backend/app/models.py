@@ -466,11 +466,30 @@ class OllamaStatus(BaseModel):
 class HealthResponse(BaseModel):
     status: Literal["ok"]
     reference_date: str
+    default_reference_date: str | None = None
+    is_custom_reference_date: bool = False
     followup_date: str
     documents_count: int
     chunks_count: int
     fts_count: int
     ollama: OllamaStatus
+
+
+class DemoReferenceDateUpdate(BaseModel):
+    reference_date: str | None = None
+
+    @field_validator("reference_date")
+    @classmethod
+    def _check_date(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return _validate_iso_date(value)
+
+
+class DemoReferenceDateResponse(BaseModel):
+    reference_date: str
+    default_reference_date: str
+    is_custom: bool
 
 
 class DemoResetResponse(BaseModel):
@@ -590,5 +609,7 @@ class DaughterUpdateDraftOut(BaseModel):
     citations: list[AiCitation]
     used_fallback: bool
     verified_numbers_ok: bool = True
+    is_stale: bool = False
+    stale_reason: str | None = None
     model: str | None = None
     updated_at: str

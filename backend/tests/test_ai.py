@@ -608,3 +608,79 @@ def test_daughter_update_rejects_leaked_tags_and_inverted_pronouns(client, monke
     )
     assert pending.status_code == 200
     assert pending.json()["used_fallback"] is False
+
+
+def test_ask_replaces_unhelpful_stub_with_medicine_breakdown_and_clinic_citations(
+    client, monkeypatch
+) -> None:
+    async def stub_llm(*_args, schema_model, **_kwargs):
+        return schema_model(
+            answer="Answer based on your history and current needs.",
+            cited_ids=[],
+        )
+
+    monkeypatch.setattr(services, "chat_json", stub_llm)
+    resp = client.post(
+        "/api/v1/ai/ask",
+        json={"question": "Which medicine strips should I take now?"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["defer_to_doctor"] is True
+    assert data["used_fallback"] is True
+    assert data["fallback_reason"] == "safety_gate"
+    answer_lower = data["answer"].lower()
+    assert "answer based on your history" not in answer_lower
+    assert "losartan 50 mg" in answer_lower
+    assert "atorvastatin 20 mg" in answer_lower
+    assert "metformin" in answer_lower
+    assert "amlodipine 5 mg" in answer_lower
+    doc_ids = {c["doc_id"] for c in data["citations"] if c["source_type"] == "document"}
+    assert {5, 10}.issubset(doc_ids)
+    assert any(c["source_type"] == "my_history" for c in data["citations"])
+
+
+def test_daughter_update_marks_draft_stale_when_earlier_visit_added(client) -> None:
+    saved = client.put(
+        "/api/v1/ai/daughter-update/latest",
+        json={
+            "draft_text": "Hi beta, my next visit is 9 Feb 2027 (43 days away), with an 8-hour fasting blood test.",
+            "topics": ["overall_progress", "medicines_and_feb_visit"],
+            "tone": "short_whatsapp",
+        },
+    )
+    assert saved.status_code == 200
+    assert saved.json()["is_stale"] is False
+
+    eye = client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Eye review",
+            "appointment_date": "2027-01-12",
+            "location": "Tea Clinic",
+            "fasting_required": False,
+        },
+    )
+    assert eye.status_code == 201
+
+    stale = client.get("/api/v1/ai/daughter-update/latest").json()
+    assert stale["is_stale"] is True
+    assert "12 Jan 2027" in stale["stale_reason"]
+
+    fresh_preview = client.post(
+        "/api/v1/ai/daughter-update/preview",
+        json={
+            "topics": ["overall_progress", "medicines_and_feb_visit"],
+            "tone": "short_whatsapp",
+        },
+    ).json()
+    refreshed = client.put(
+        "/api/v1/ai/daughter-update/latest",
+        json={
+            "draft_text": fresh_preview["draft_text"],
+            "topics": ["overall_progress", "medicines_and_feb_visit"],
+            "tone": "short_whatsapp",
+        },
+    ).json()
+    assert refreshed["is_stale"] is False
+    assert "12 Jan 2027" in refreshed["draft_text"]

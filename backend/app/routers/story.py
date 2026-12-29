@@ -1,7 +1,6 @@
 from fastapi import APIRouter
 
-from app.config import SettingsDep
-from app.db import DbDep
+from app.db import DbDep, RuntimeSettingsDep
 from app.models import (
     AllergySummaryOut,
     MedicineSummaryResponse,
@@ -20,7 +19,7 @@ router = APIRouter(prefix="/api/v1", tags=["story"])
 
 
 @router.get("/story")
-def get_story(conn: DbDep, settings: SettingsDep) -> StoryResponse:
+def get_story(conn: DbDep, settings: RuntimeSettingsDep) -> StoryResponse:
     allergy_rows = conn.execute(
         "SELECT document_id, allergen, reaction, source_quote FROM allergies ORDER BY document_id ASC"
     ).fetchall()
@@ -170,11 +169,11 @@ def get_story(conn: DbDep, settings: SettingsDep) -> StoryResponse:
 
 @router.get("/trends")
 @router.get("/progress")
-def get_trends(conn: DbDep, settings: SettingsDep) -> TrendsResponse:
+def get_trends(conn: DbDep, settings: RuntimeSettingsDep) -> TrendsResponse:
     return compute_trends(conn, settings.reference_date)
 
 
 @router.get("/medicines/summary")
 @router.get("/medicines")
-def get_medicines(conn: DbDep, settings: SettingsDep) -> MedicineSummaryResponse:
+def get_medicines(conn: DbDep, settings: RuntimeSettingsDep) -> MedicineSummaryResponse:
     return reconcile_medicines(conn, settings.reference_date)

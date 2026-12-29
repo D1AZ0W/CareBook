@@ -514,10 +514,35 @@ def retrieve_evidence(
             "leaflet" if is_leaflet else "document",
         )
 
-    # Guarantee Doc 05 / 07 / 10 citations when Metformin or dose conflict is asked
+    # Prioritize authoritative medicine clinic notes (Docs 5, 10, 7) ahead of generic FTS hits
+    def _ensure_doc_cite(doc_id: int, quote: str, *, prioritize: bool = False) -> None:
+        drow = _doc_citation_row(conn, doc_id)
+        if not drow:
+            return
+        cite_id = f"doc:{doc_id}"
+        if cite_id in evidence.citations_by_id:
+            if prioritize and cite_id in evidence.ordered_citation_ids:
+                evidence.ordered_citation_ids.remove(cite_id)
+                evidence.ordered_citation_ids.insert(0, cite_id)
+            return
+        title = str(drow["title"])
+        doc_date = str(drow["doc_date"])
+        citation = AiCitation(
+            source_type="document",
+            label=title,
+            date=doc_date,
+            excerpt=quote,
+            doc_id=doc_id,
+        )
+        line = f"[{cite_id}] {title} ({doc_date}): {quote}"
+        _register_citation(evidence, cite_id, citation, line, "document")
+        if prioritize:
+            evidence.ordered_citation_ids.remove(cite_id)
+            evidence.ordered_citation_ids.insert(0, cite_id)
+
     if mentions_metformin:
-        met_quotes = [
-            (5, "Metformin — Increased: 1000 mg twice daily, with meals."),
+        for doc_id, quote in (
+            (10, "Continue all other regular medicines at the doses set on 2026-05-12."),
             (
                 7,
                 (
@@ -525,24 +550,9 @@ def retrieve_evidence(
                     "Metformin 500 mg twice daily."
                 ),
             ),
-            (10, "Continue all other regular medicines at the doses set on 2026-05-12."),
-        ]
-        for doc_id, quote in met_quotes:
-            drow = _doc_citation_row(conn, doc_id)
-            if not drow:
-                continue
-            cite_id = f"doc:{doc_id}"
-            title = str(drow["title"])
-            doc_date = str(drow["doc_date"])
-            citation = AiCitation(
-                source_type="document",
-                label=title,
-                date=doc_date,
-                excerpt=quote,
-                doc_id=doc_id,
-            )
-            line = f"[{cite_id}] {title} ({doc_date}): {quote}"
-            _register_citation(evidence, cite_id, citation, line, "document")
+            (5, "Metformin — Increased: 1000 mg twice daily, with meals."),
+        ):
+            _ensure_doc_cite(doc_id, quote, prioritize=True)
 
     if "followup" in matched_concepts and 10 not in seen_doc_ids:
         drow = _doc_citation_row(conn, 10)
@@ -686,6 +696,30 @@ def retrieve_evidence(
                 )
 
     if asks_medicine_list:
+        for doc_id, quote in (
+            (
+                7,
+                (
+                    "Regular medicines (as told by the patient, not checked against records): "
+                    "Metformin 500 mg twice daily. Azithromycin 500 mg for 3 days, then stop."
+                ),
+            ),
+            (
+                10,
+                (
+                    "Atorvastatin increased to 20 mg once daily, at night. "
+                    "Continue all other regular medicines at the doses set on 2026-05-12."
+                ),
+            ),
+            (
+                5,
+                (
+                    "Metformin — Increased: 1000 mg twice daily, with meals. "
+                    "Losartan 50 mg once daily started; Amlodipine stopped."
+                ),
+            ),
+        ):
+            _ensure_doc_cite(doc_id, quote, prioritize=True)
         meds = reconcile_medicines(conn, settings.reference_date)
         active = ", ".join(f"{m.medicine_name} {m.dose}" for m in meds.active_confirmed)
         stopped = ", ".join(f"{m.medicine_name} {m.dose}" for m in meds.stopped_or_old_strips)
