@@ -1,11 +1,15 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from '@tanstack/react-router';
 import {
+  Activity,
   CalendarCheck,
   CalendarPlus,
   ChevronDown,
   ChevronUp,
+  HelpCircle,
   MapPin,
   Pencil,
+  Pill,
   Printer,
   Save,
   Trash2,
@@ -108,7 +112,7 @@ export function VisitScheduleCard({
   function openOutcomeEditor(appt: AppointmentOut) {
     setOutcomeEditingId(appt.id);
     setOutcomeStatus(appt.status);
-    setOutcomeNotes(appt.notes);
+    setOutcomeNotes(appt.outcome_notes ?? '');
   }
 
   function handleSaveOutcome(e: FormEvent, appt: AppointmentOut) {
@@ -118,7 +122,7 @@ export function VisitScheduleCard({
         id: appt.id,
         payload: {
           status: outcomeStatus,
-          notes: outcomeNotes.trim(),
+          outcome_notes: outcomeNotes.trim(),
         },
       },
       {
@@ -129,6 +133,8 @@ export function VisitScheduleCard({
       }
     );
   }
+
+  const unansweredCount = prep.questions.filter((q) => !q.is_checked).length;
 
   function openEditAppointment(appt: AppointmentOut) {
     setFormMode({ mode: 'edit', appointment: appt });
@@ -252,7 +258,20 @@ export function VisitScheduleCard({
               </p>
             )}
             {activeAppt?.notes ? (
-              <p className="mt-1.5 text-sm leading-relaxed text-ink/80">{activeAppt.notes}</p>
+              <p className="mt-1.5 text-sm leading-relaxed text-ink/80">
+                {activeIsPast ? (
+                  <strong className="font-semibold text-ink">Before the visit: </strong>
+                ) : null}
+                {activeAppt.notes}
+              </p>
+            ) : null}
+            {activeAppt?.outcome_notes ? (
+              <div className="mt-2.5 rounded-xl border border-history-ink/20 bg-history-soft px-3.5 py-2.5 text-sm leading-relaxed text-ink">
+                <p className="text-xs font-semibold text-history-ink">
+                  What happened (My History)
+                </p>
+                <p className="mt-0.5 text-ink/90">{activeAppt.outcome_notes}</p>
+              </div>
             ) : null}
             {activeAppt ? (
               <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -349,6 +368,52 @@ export function VisitScheduleCard({
             ) : null}
           </div>
         </div>
+
+        {activeAppt && activeAppt.status === 'completed' ? (
+          <div className="no-print space-y-2.5 rounded-2xl border border-teal-brand/20 bg-paper-surface p-4">
+            <p className="text-xs font-semibold text-teal-brand">Next steps after this visit</p>
+            <div className="flex flex-wrap gap-2">
+              <Link
+                to="/history"
+                search={{ tab: 'history', filter: 'strips' }}
+                className="pressable inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border-soft bg-paper px-3 py-1.5 text-sm font-medium text-ink hover:bg-mint-tint"
+              >
+                <Pill className="h-4 w-4 text-teal-brand" aria-hidden="true" />
+                Add / update medicine
+              </Link>
+              <Link
+                to="/history"
+                search={{ tab: 'history', filter: 'bp' }}
+                className="pressable inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border-soft bg-paper px-3 py-1.5 text-sm font-medium text-ink hover:bg-mint-tint"
+              >
+                <Activity className="h-4 w-4 text-teal-brand" aria-hidden="true" />
+                Record blood pressure
+              </Link>
+              <button
+                type="button"
+                onClick={openCreateAppointment}
+                className="pressable inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-teal-brand/25 bg-mint-tint px-3 py-1.5 text-sm font-medium text-teal-brand hover:bg-teal-brand/10"
+              >
+                <CalendarPlus className="h-4 w-4" aria-hidden="true" />
+                Add follow-up visit
+              </button>
+              {unansweredCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    document
+                      .getElementById('questions-heading')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                  }
+                  className="pressable inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-amber-notice/30 bg-amber-soft/75 px-3 py-1.5 text-sm font-medium text-amber-ink hover:bg-amber-soft"
+                >
+                  <HelpCircle className="h-4 w-4" aria-hidden="true" />
+                  Review unanswered questions ({unansweredCount})
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
 
         {activeAppt && outcomeEditingId === activeAppt.id ? (
           <form
@@ -680,6 +745,11 @@ export function VisitScheduleCard({
                         {formatClinicalDate(appt.appointment_date)}
                         {appt.location ? ` · ${appt.location}` : ''}
                       </p>
+                      {appt.outcome_notes ? (
+                        <p className="mt-0.5 line-clamp-1 text-xs text-history-ink">
+                          Outcome: {appt.outcome_notes}
+                        </p>
+                      ) : null}
                     </div>
                     <div className="flex items-center gap-2">
                       <button

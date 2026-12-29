@@ -406,7 +406,11 @@ export function StoryPage() {
                         ) : (
                           <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                         )}
-                        {isUpToDate ? 'Up to date' : 'Ask at visit'}
+                        {isUpToDate
+                          ? 'Up to date'
+                          : item.status === 'follow_up_open'
+                            ? 'Follow-up open'
+                            : 'Ask at visit'}
                       </span>
                     </div>
                     <h3 className="mt-2.5 text-base font-semibold text-ink">{item.label}</h3>

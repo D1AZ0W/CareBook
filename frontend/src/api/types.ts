@@ -319,6 +319,7 @@ export interface AppointmentOut {
   appointment_date: string;
   location: string;
   notes: string;
+  outcome_notes?: string;
   fasting_required: boolean;
   source_type: AppointmentSourceType;
   source_doc_id: number | null;
@@ -344,6 +345,7 @@ export interface AppointmentUpdate {
   appointment_date?: string;
   location?: string;
   notes?: string;
+  outcome_notes?: string;
   fasting_required?: boolean;
   status?: AppointmentStatus;
 }
