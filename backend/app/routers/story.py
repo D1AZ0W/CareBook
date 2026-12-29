@@ -147,7 +147,8 @@ def get_story(conn: DbDep, settings: RuntimeSettingsDep) -> StoryResponse:
         conn,
         settings.reference_date,
         effective_date,
-        fasting_required=next_appt.fasting_required if next_appt is not None else True,
+        fasting_required=next_appt.fasting_required if next_appt is not None else False,
+        has_upcoming_visit=next_appt is not None,
     )
     top_conflicts = [c for c in conflicts.items if c.severity in {"urgent", "amber"}][:4]
 

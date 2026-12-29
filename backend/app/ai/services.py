@@ -930,19 +930,21 @@ def _build_daughter_context(
         _add_doc(8, "No signs of diabetic eye disease (2 Aug 2026).")
         _add_doc(9, "Influenza vaccine given 15 Sep 2026.")
 
+    next_appt = prep.next_appointment
     next_dt = date.fromisoformat(prep.followup_date)
     next_visit_label = f"{next_dt.day} {next_dt.strftime('%b %Y')}"
-    next_is_fasting = prep.next_appointment is None or prep.next_appointment.fasting_required
+    next_is_fasting = next_appt is not None and next_appt.fasting_required
     days_until_next = prep.days_until_next_visit
-    countdown_label = (
-        f"{days_until_next} days away"
-        if days_until_next > 1
-        else (
-            "1 day away"
-            if days_until_next == 1
-            else ("today" if days_until_next == 0 else f"{abs(days_until_next)} days past")
-        )
-    )
+    if days_until_next > 1:
+        countdown_label = f"{days_until_next} days away"
+    elif days_until_next == 1:
+        countdown_label = "1 day away"
+    elif days_until_next == 0:
+        countdown_label = "today"
+    elif days_until_next == -1:
+        countdown_label = "yesterday"
+    else:
+        countdown_label = f"{abs(days_until_next)} days ago"
     fasting_fact = (
         "with an 8-hour fasting blood test (water allowed)"
         if next_is_fasting
@@ -951,21 +953,54 @@ def _build_daughter_context(
 
     if "medicines_and_feb_visit" in topics:
         active = ", ".join(f"{m.medicine_name} {m.dose}" for m in meds.active_confirmed)
-        fact_lines.append(
-            f"My medicines: {active}. My Metformin dose has a record mismatch "
-            "(500 mg in Jul hospital note vs 1000 mg in May clinic note) — I am confirming it with Dr. A. Sample. "
-            "My Penicillin allergy (skin rash) stays flagged in 6 records. "
-            f"My next visit: {next_visit_label} ({countdown_label}), {fasting_fact}, "
-            "I will bring all my strips and ask about the pneumonia vaccine and yearly urine kidney check."
-        )
-        fallback_lines.append(
-            f"\n• Medicines & next visit: Regular strips include {active}. I am double-checking "
-            "my Metformin dose (500 mg vs 1000 mg) with Dr. A. Sample so all my records match, "
-            f"and my next visit is {next_visit_label} ({countdown_label}), {fasting_fact}. "
-            "I will also ask about the pneumonia vaccine."
-        )
-        _add_doc(5, "Metformin increased to 1000 mg twice daily; Losartan 50 mg started.")
-        _add_doc(10, "Next visit 2027-02-09 with fasting blood test (8 hours, water allowed).")
+        if next_appt is None:
+            fact_lines.append(
+                f"My medicines: {active}. My Metformin dose has a record mismatch "
+                "(500 mg in Jul hospital note vs 1000 mg in May clinic note) — I am confirming it with Dr. A. Sample. "
+                "My Penicillin allergy (skin rash) stays flagged in 6 records. "
+                "My next visit: no upcoming appointment is scheduled yet."
+            )
+            fallback_lines.append(
+                f"\n• Medicines & follow-up: Regular strips include {active}. I am double-checking "
+                "my Metformin dose (500 mg vs 1000 mg) with Dr. A. Sample so all my records match, "
+                "and I will let you know once my next visit is scheduled."
+            )
+            _add_doc(5, "Metformin increased to 1000 mg twice daily; Losartan 50 mg started.")
+        elif next_appt.is_primary or next_appt.source_type == "document":
+            fact_lines.append(
+                f"My medicines: {active}. My Metformin dose has a record mismatch "
+                "(500 mg in Jul hospital note vs 1000 mg in May clinic note) — I am confirming it with Dr. A. Sample. "
+                "My Penicillin allergy (skin rash) stays flagged in 6 records. "
+                f"My next visit: {next_visit_label} ({countdown_label}), {fasting_fact}, "
+                "I will bring all my strips and ask about the pneumonia vaccine and yearly urine kidney check."
+            )
+            fallback_lines.append(
+                f"\n• Medicines & next visit: Regular strips include {active}. I am double-checking "
+                "my Metformin dose (500 mg vs 1000 mg) with Dr. A. Sample so all my records match, "
+                f"and my next visit is {next_visit_label} ({countdown_label}), {fasting_fact}. "
+                "I will also ask about the pneumonia vaccine."
+            )
+            _add_doc(5, "Metformin increased to 1000 mg twice daily; Losartan 50 mg started.")
+            _add_doc(10, "Next visit 2027-02-09 with fasting blood test (8 hours, water allowed).")
+        else:
+            visit_text = f"{next_appt.title} {next_appt.notes}".lower()
+            is_general_med = any(
+                k in visit_text
+                for k in ("diabetes", "general", "follow-up", "pneumonia", "vaccine")
+            )
+            extra = " I will also ask about the pneumonia vaccine." if is_general_med else ""
+            fact_lines.append(
+                f"My medicines: {active}. My Metformin dose has a record mismatch "
+                "(500 mg in Jul hospital note vs 1000 mg in May clinic note) — I am confirming it with Dr. A. Sample. "
+                "My Penicillin allergy (skin rash) stays flagged in 6 records. "
+                f"My next visit ({next_appt.title}): {next_visit_label} ({countdown_label}), {fasting_fact}.{extra}"
+            )
+            fallback_lines.append(
+                f"\n• Medicines & next visit: Regular strips include {active}. I am double-checking "
+                "my Metformin dose (500 mg vs 1000 mg) with Dr. A. Sample so all my records match. "
+                f"My next visit ({next_appt.title}) is {next_visit_label} ({countdown_label}), {fasting_fact}.{extra}"
+            )
+            _add_doc(5, "Metformin increased to 1000 mg twice daily; Losartan 50 mg started.")
 
     if tone == "warm_detailed":
         fallback_lines.append(
@@ -1027,13 +1062,14 @@ def _daughter_context_key(
 ) -> tuple[str, str, str, bool]:
     prep = build_prep_summary(conn, settings.reference_date, settings.followup_date)
     next_appt = prep.next_appointment
-    next_is_fasting = next_appt is None or next_appt.fasting_required
-    next_title = next_appt.title if next_appt is not None else "Upcoming visit"
+    if next_appt is None:
+        return f"{settings.reference_date.isoformat()}|none|0|0", "", "", False
+    next_is_fasting = next_appt.fasting_required
     key = (
         f"{settings.reference_date.isoformat()}|{prep.followup_date}|"
-        f"{next_appt.id if next_appt is not None else 0}|{1 if next_is_fasting else 0}"
+        f"{next_appt.id}|{1 if next_is_fasting else 0}"
     )
-    return key, prep.followup_date, next_title, next_is_fasting
+    return key, prep.followup_date, next_appt.title, next_is_fasting
 
 
 def _compute_draft_staleness(
@@ -1045,12 +1081,15 @@ def _compute_draft_staleness(
     valid_topics: list[DaughterTopic],
 ) -> tuple[bool, str | None]:
     cur_key, cur_date_iso, cur_title, cur_fasting = _daughter_context_key(conn, settings)
-    cur_dt = date.fromisoformat(cur_date_iso)
     is_stale = False
     if "medicines_and_feb_visit" in valid_topics:
         if saved_key:
             is_stale = saved_key != cur_key
+        elif not cur_date_iso:
+            lower = draft_text.lower()
+            is_stale = any(marker in lower for marker in ("next visit", "fasting", "feb"))
         else:
+            cur_dt = date.fromisoformat(cur_date_iso)
             lower = draft_text.lower()
             month_short = cur_dt.strftime("%b").lower()
             month_full = cur_dt.strftime("%B").lower()
@@ -1076,6 +1115,15 @@ def _compute_draft_staleness(
 
     if not is_stale:
         return False, None
+    if not cur_date_iso:
+        return (
+            True,
+            (
+                "Your scheduled appointment date has passed and no next visit is booked yet. "
+                "Refresh this draft so you don't send outdated visit or fasting details."
+            ),
+        )
+    cur_dt = date.fromisoformat(cur_date_iso)
     visit_label = f"{cur_dt.day} {cur_dt.strftime('%b %Y')}"
     fasting_label = "8-hour fasting blood test" if cur_fasting else "no fasting needed"
     return (

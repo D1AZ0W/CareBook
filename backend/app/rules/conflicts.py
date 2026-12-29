@@ -84,6 +84,7 @@ def evaluate_conflicts(
     followup_date: date,
     *,
     fasting_required: bool = True,
+    has_upcoming_visit: bool = True,
 ) -> ConflictsResponse:
     existing_rules = {
         str(r["source_rule_code"])
@@ -659,27 +660,35 @@ def evaluate_conflicts(
     # ── C. Preventive Care & Visit Readiness (anchored to REFERENCE_DATE) ──────
     days_until = (followup_date - reference_date).days
     visit_label = f"{followup_date.day} {followup_date.strftime('%B')}"
-    countdown_phrase = (
-        f"{days_until} days away"
-        if days_until > 1
-        else (
-            "1 day away"
-            if days_until == 1
-            else ("today" if days_until == 0 else f"{abs(days_until)} days overdue")
-        )
-    )
-    if fasting_required:
-        visit_title = f"{visit_label} visit is {countdown_phrase} (fasting test)"
+    if not has_upcoming_visit or days_until < 0:
+        past_phrase = "yesterday" if days_until == -1 else f"{abs(days_until)} days ago"
+        visit_title = "No upcoming visit scheduled"
         visit_message = (
-            f"Your upcoming visit on {followup_date.isoformat()} includes a fasting blood test: "
-            "do not eat for 8 hours before the test (water is allowed), bring all current medicine "
-            "strips, and return unused old strips to the pharmacy."
+            f"Your {visit_label} visit date passed ({past_phrase}). Record what happened "
+            "if you went, or add your next appointment in Visit Prep."
         )
+        visit_action = "Add your next appointment in Visit Prep once scheduled."
     else:
-        visit_title = f"{visit_label} visit is {countdown_phrase}"
-        visit_message = (
-            f"No fasting is marked for your {visit_label} visit. Your clinic note's fasting blood "
-            "test (8 hours, water allowed) remains recorded for 2027-02-09."
+        countdown_phrase = (
+            f"{days_until} days away"
+            if days_until > 1
+            else ("1 day away" if days_until == 1 else "today")
+        )
+        if fasting_required:
+            visit_title = f"{visit_label} visit is {countdown_phrase} (fasting test)"
+            visit_message = (
+                f"Your upcoming visit on {followup_date.isoformat()} includes a fasting blood test: "
+                "do not eat for 8 hours before the test (water is allowed), bring all current medicine "
+                "strips, and return unused old strips to the pharmacy."
+            )
+        else:
+            visit_title = f"{visit_label} visit is {countdown_phrase}"
+            visit_message = (
+                f"No fasting is marked for your {visit_label} visit. Your clinic note's fasting blood "
+                "test (8 hours, water allowed) remains recorded for 2027-02-09."
+            )
+        visit_action = (
+            "Review your Visit Prep checklist and questions a day before your appointment."
         )
     add_item(
         rule_code="PREP_FEB9_COUNTDOWN_AND_FASTING",
@@ -687,7 +696,7 @@ def evaluate_conflicts(
         severity="info",
         title=visit_title,
         message=visit_message,
-        patient_action="Review your Visit Prep checklist and questions a day before your appointment.",
+        patient_action=visit_action,
         suggested_question=None,
         citations=[
             _doc_cite(

@@ -684,3 +684,51 @@ def test_daughter_update_marks_draft_stale_when_earlier_visit_added(client) -> N
     ).json()
     assert refreshed["is_stale"] is False
     assert "12 Jan 2027" in refreshed["draft_text"]
+
+
+def test_daughter_update_excludes_expired_visit_and_eye_visit_vaccine(client) -> None:
+    # Case 1: Custom Eye review omits pneumonia vaccine from family update
+    eye = client.post(
+        "/api/v1/prep/appointments",
+        json={
+            "title": "Eye review",
+            "appointment_date": "2027-01-12",
+            "location": "Tea Clinic",
+            "fasting_required": False,
+        },
+    )
+    assert eye.status_code == 201
+    eye_preview = client.post(
+        "/api/v1/ai/daughter-update/preview",
+        json={"topics": ["medicines_and_feb_visit"], "tone": "short_whatsapp"},
+    ).json()
+    eye_text = eye_preview["draft_text"]
+    assert "12 Jan 2027" in eye_text
+    assert "Eye review" in eye_text
+    assert "no fasting needed" in eye_text.lower()
+    assert "pneumonia vaccine" not in eye_text.lower()
+
+    # Case 2: Save draft before expiry, then advance to 10 Feb 2027 (no future visits)
+    client.put(
+        "/api/v1/ai/daughter-update/latest",
+        json={
+            "draft_text": "Hi beta, my next visit is 9 Feb 2027 with an 8-hour fasting blood test.",
+            "topics": ["medicines_and_feb_visit"],
+            "tone": "short_whatsapp",
+        },
+    )
+    client.put("/api/v1/demo/reference-date", json={"reference_date": "2027-02-10"})
+    stale = client.get("/api/v1/ai/daughter-update/latest").json()
+    assert stale["is_stale"] is True
+    assert "passed" in stale["stale_reason"].lower()
+
+    after_preview = client.post(
+        "/api/v1/ai/daughter-update/preview",
+        json={"topics": ["medicines_and_feb_visit"], "tone": "short_whatsapp"},
+    ).json()
+    after_text = after_preview["draft_text"].lower()
+    assert "no upcoming" not in after_text or "once my next visit is scheduled" in after_text
+    assert "once my next visit is scheduled" in after_text
+    assert "9 feb 2027" not in after_text
+    assert "1 days past" not in after_text
+    assert "fasting" not in after_text

@@ -426,3 +426,35 @@ def test_demo_reference_date_advances_visits_and_resets(client) -> None:
     health_after = client.get("/api/v1/health").json()
     assert health_after["reference_date"] == "2026-12-28"
     assert health_after["is_custom_reference_date"] is False
+
+
+def test_expired_appointment_clears_upcoming_state_and_records_outcome(client) -> None:
+    # Advance demo date to 10 Feb 2027 (day after the default 9 Feb appointment)
+    client.put("/api/v1/demo/reference-date", json={"reference_date": "2027-02-10"})
+
+    prep = client.get("/api/v1/prep").json()
+    assert prep["next_appointment"] is None
+    assert prep["selected_appointment"] is None
+    assert prep["checklist"] == []
+    assert prep["questions"] == []
+    assert "no upcoming appointment" in prep["fasting_note"].lower()
+
+    conflicts = client.get("/api/v1/conflicts").json()
+    visit_rule = next(
+        c for c in conflicts["items"] if c["rule_code"] == "PREP_FEB9_COUNTDOWN_AND_FASTING"
+    )
+    assert visit_rule["title"] == "No upcoming visit scheduled"
+    assert "yesterday" in visit_rule["message"].lower()
+    assert "1 days" not in visit_rule["message"].lower()
+    assert "8 hours" not in visit_rule["message"].lower()
+
+    # Maya can record what happened on the expired visit without assuming attendance
+    feb_id = prep["appointments"][0]["id"]
+    assert prep["appointments"][0]["status"] == "upcoming"
+    recorded = client.patch(
+        f"/api/v1/prep/appointments/{feb_id}",
+        json={"status": "completed", "notes": "Doctor confirmed Metformin 1000 mg."},
+    )
+    assert recorded.status_code == 200
+    assert recorded.json()["status"] == "completed"
+    assert recorded.json()["notes"] == "Doctor confirmed Metformin 1000 mg."

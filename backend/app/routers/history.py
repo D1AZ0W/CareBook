@@ -131,7 +131,8 @@ def list_history(
         conn,
         settings.reference_date,
         effective_date,
-        fasting_required=next_appt.fasting_required if next_appt is not None else True,
+        fasting_required=next_appt.fasting_required if next_appt is not None else False,
+        has_upcoming_visit=next_appt is not None,
     )
     return HistoryListResponse(
         items=[_row_to_item(r) for r in rows],
@@ -176,7 +177,8 @@ def create_history_item(
         conn,
         settings.reference_date,
         effective_date,
-        fasting_required=next_appt.fasting_required if next_appt is not None else True,
+        fasting_required=next_appt.fasting_required if next_appt is not None else False,
+        has_upcoming_visit=next_appt is not None,
     )
     return HistoryMutationResponse(item=_row_to_item(row), conflicts=conflicts)
 
@@ -228,7 +230,8 @@ def update_history_item(
         conn,
         settings.reference_date,
         effective_date,
-        fasting_required=next_appt.fasting_required if next_appt is not None else True,
+        fasting_required=next_appt.fasting_required if next_appt is not None else False,
+        has_upcoming_visit=next_appt is not None,
     )
     return HistoryMutationResponse(item=_row_to_item(row), conflicts=conflicts)
 
@@ -250,7 +253,8 @@ def delete_history_item(
         conn,
         settings.reference_date,
         effective_date,
-        fasting_required=next_appt.fasting_required if next_appt is not None else True,
+        fasting_required=next_appt.fasting_required if next_appt is not None else False,
+        has_upcoming_visit=next_appt is not None,
     )
     return HistoryDeleteResponse(deleted_id=item_id, conflicts=conflicts)
 
@@ -295,7 +299,8 @@ def reset_demo_data(conn: DbDep, settings: SettingsDep) -> DemoResetResponse:
         conn,
         settings.reference_date,
         effective_date,
-        fasting_required=next_appt.fasting_required if next_appt is not None else True,
+        fasting_required=next_appt.fasting_required if next_appt is not None else False,
+        has_upcoming_visit=next_appt is not None,
     )
     return DemoResetResponse(
         reset=True,

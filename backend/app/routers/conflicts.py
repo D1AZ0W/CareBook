@@ -17,5 +17,6 @@ def get_conflicts(conn: DbDep, settings: RuntimeSettingsDep) -> ConflictsRespons
         conn,
         settings.reference_date,
         effective_date,
-        fasting_required=next_appt.fasting_required if next_appt is not None else True,
+        fasting_required=next_appt.fasting_required if next_appt is not None else False,
+        has_upcoming_visit=next_appt is not None,
     )

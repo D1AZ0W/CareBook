@@ -668,7 +668,8 @@ def retrieve_evidence(
         conn,
         settings.reference_date,
         effective_date,
-        fasting_required=next_appt.fasting_required if next_appt is not None else True,
+        fasting_required=next_appt.fasting_required if next_appt is not None else False,
+        has_upcoming_visit=next_appt is not None,
     )
     leaflet_only = "leaflet" in matched_concepts and not any(
         t in raw_tokens for t in ("hba1c", "glucose", "sugar", "a1c")

@@ -82,11 +82,18 @@ def build_prep_summary(
     if selected_appt is None:
         selected_appt = next_appt
     display_appt = selected_appt or next_appt
-    fasting_note = (
-        "Do not eat for 8 hours before the blood test. Water is allowed."
-        if (display_appt is None or display_appt.fasting_required)
-        else "No fasting required for this visit."
+    is_past_display = display_appt is not None and (
+        display_appt.appointment_date < reference_date.isoformat()
+        or display_appt.status != "upcoming"
     )
+    if display_appt is None:
+        fasting_note = "No upcoming appointment scheduled yet."
+    elif is_past_display:
+        fasting_note = "This appointment date has passed."
+    elif display_appt.fasting_required:
+        fasting_note = "Do not eat for 8 hours before the blood test. Water is allowed."
+    else:
+        fasting_note = "No fasting required for this visit."
     action_rows = conn.execute(
         """
         SELECT f.*, d.title AS doc_title, d.doc_date
@@ -117,9 +124,7 @@ def build_prep_summary(
             (selected_appt.id,),
         ).fetchall()
     else:
-        checklist_rows = conn.execute(
-            "SELECT * FROM prep_checklist_items ORDER BY id ASC"
-        ).fetchall()
+        checklist_rows = []
     checklist = [
         PrepChecklistItemOut(
             id=int(r["id"]),
@@ -147,14 +152,7 @@ def build_prep_summary(
             (selected_appt.id,),
         ).fetchall()
     else:
-        question_rows = conn.execute(
-            """
-            SELECT q.*, d.title AS doc_title, d.doc_date
-            FROM doctor_questions q
-            LEFT JOIN documents d ON d.id = q.source_doc_id
-            ORDER BY q.is_checked ASC, q.id ASC
-            """
-        ).fetchall()
+        question_rows = []
     questions = [
         DoctorQuestionOut(
             id=int(r["id"]),
@@ -178,7 +176,8 @@ def build_prep_summary(
         conn,
         reference_date,
         effective_date,
-        fasting_required=next_appt.fasting_required if next_appt is not None else True,
+        fasting_required=next_appt.fasting_required if next_appt is not None else False,
+        has_upcoming_visit=next_appt is not None,
     )
     if selected_appt is None or selected_appt.is_primary or selected_appt.source_type == "document":
         suggested_questions = [
